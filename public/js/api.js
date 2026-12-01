@@ -57,11 +57,11 @@ export async function updateMe(id, patch) {
 }
 
 // ── 항목 ──────────────────────────────────────────────
-export async function addHabit(familyId, name, sortOrder) {
-  return check(await sb.from('habits').insert({ family_id: familyId, name, kind: 'check', sort_order: sortOrder }).select().single());
+export async function addHabit(familyId, name, sortOrder, icon) {
+  return check(await sb.from('habits').insert({ family_id: familyId, name, kind: 'check', sort_order: sortOrder, icon }).select().single());
 }
-export async function renameHabit(id, name) {
-  return check(await sb.from('habits').update({ name }).eq('id', id).select().single());
+export async function updateHabit(id, patch) {
+  return check(await sb.from('habits').update(patch).eq('id', id).select().single());
 }
 export async function deleteHabit(id) {
   check(await sb.from('habits').delete().eq('id', id));

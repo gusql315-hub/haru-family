@@ -1,0 +1,284 @@
+// 화면 흐름 테스트 (headless Chrome + Playwright).
+// supabase-js 대신 tests/ui/mock-supabase.js 를 주입해 실제 앱 코드를 그대로 실행합니다.
+//   PLAYWRIGHT_MODULE=/path/to/playwright  CHROME_PATH=/usr/bin/google-chrome  node tests/ui/run.mjs
+import { spawn } from 'node:child_process';
+import { readFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..', '..');
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const CHROME = process.env.CHROME_PATH || '/usr/bin/google-chrome';
+const PORT = 5199;
+const BASE = `http://localhost:${PORT}/`;
+const SHOTS = join(here, 'screens');
+mkdirSync(SHOTS, { recursive: true });
+
+const mock = readFileSync(join(here, 'mock-supabase.js'), 'utf8');
+const fakeConfig = 'export const SUPABASE_URL = "https://mock.supabase.co"; export const SUPABASE_KEY = "test";';
+const emptyConfig = 'export const SUPABASE_URL = ""; export const SUPABASE_KEY = "";';
+
+let failures = 0;
+const ok = (cond, msg) => { console.log(`${cond ? 'ok  ' : 'FAIL'} - ${msg}`); if (!cond) failures++; };
+
+const server = spawn(process.execPath, [join(root, 'scripts', 'serve.mjs')], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
+await new Promise((r) => setTimeout(r, 500));
+const browser = await chromium.launch({ executablePath: CHROME, args: ['--no-sandbox'] });
+
+async function newPage({ mobile = true, config = fakeConfig, seed = null, sw = 'block' } = {}) {
+  const ctx = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 860 },
+    deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
+    serviceWorkers: sw,
+  });
+  await ctx.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ contentType: 'text/javascript', body: mock }));
+  await ctx.route('**/js/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: config }));
+  if (seed) await ctx.addInitScript((s) => { window.__MOCK_SEED__ = s; }, seed);
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  return { ctx, page, errors };
+}
+const shot = async (page, name) => {
+  const text = await page.evaluate(() => document.body.innerText);
+  ok(!/\bnull\b|undefined/.test(text), `[${name}] 화면에 null/undefined 글자 없음`);
+  return page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
+};
+
+// ── 날짜 도우미 (Asia/Seoul) ──
+const seoulToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
+const [ty, tm] = seoulToday.split('-').map(Number);
+const prev = new Date(ty, tm - 2, 1);
+const prevYM = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+const daysInPrev = new Date(prev.getFullYear(), prev.getMonth() + 1, 0).getDate();
+
+function seedFamily() {
+  const t = new Date().toISOString();
+  const u = { mom: 'u-mom', sis: 'u-sis', dad: 'u-dad' };
+  const f = 'fam-1';
+  const m = { mom: 'm-mom', sis: 'm-sis', dad: 'm-dad' };
+  const h = { bible: 'h-bible', ex: 'h-ex', water: 'h-water' };
+  const checks = [];
+  const workouts = [];
+  let s = 7;
+  const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
+  const acts = ['걷기', '스트레칭', '자전거', '줄넘기'];
+  for (let d = 1; d <= daysInPrev; d++) {
+    const day = `${prevYM}-${String(d).padStart(2, '0')}`;
+    for (const who of ['mom', 'sis', 'dad']) {
+      if (rnd() < 0.75) checks.push({ id: `c${checks.length}`, family_id: f, habit_id: h.bible, member_id: m[who], day, note: null, created_at: t });
+      if (rnd() < 0.4) checks.push({ id: `c${checks.length}`, family_id: f, habit_id: h.water, member_id: m[who], day, note: null, created_at: t });
+      if (rnd() < 0.45) workouts.push({ id: `w${workouts.length}`, family_id: f, member_id: m[who], day, activity: acts[Math.floor(rnd() * 4)], duration_min: 20 + Math.floor(rnd() * 40), reps: null, note: null, created_at: t });
+    }
+  }
+  checks.push({ id: 'c-today', family_id: f, habit_id: h.bible, member_id: m.sis, day: seoulToday, note: null, created_at: t });
+  workouts.push({ id: 'w-today', family_id: f, member_id: m.sis, day: seoulToday, activity: '줄넘기', duration_min: 15, reps: 300, note: '저녁 먹고 아파트 앞에서', created_at: t });
+  return {
+    users: [{ id: u.mom, email: 'mom@example.com' }, { id: u.sis, email: 'sis@example.com' }, { id: u.dad, email: 'dad@example.com' }],
+    session: { user: { id: u.mom, email: 'mom@example.com' } },
+    families: [{ id: f, name: '우리집', invite_code: 'K7PM3XQA', created_by: u.mom, created_at: t }],
+    members: [
+      { id: m.mom, family_id: f, user_id: u.mom, display_name: '엄마', color: '#E0558A', role: 'owner', created_at: '2026-01-01T00:00:00Z' },
+      { id: m.sis, family_id: f, user_id: u.sis, display_name: '동생', color: '#8A5FD0', role: 'member', created_at: '2026-01-02T00:00:00Z' },
+      { id: m.dad, family_id: f, user_id: u.dad, display_name: '아빠', color: '#2F74E0', role: 'member', created_at: '2026-01-03T00:00:00Z' },
+    ],
+    habits: [
+      { id: h.bible, family_id: f, name: '성경 읽기', kind: 'bible', sort_order: 1, created_at: t },
+      { id: h.ex, family_id: f, name: '운동', kind: 'exercise', sort_order: 2, created_at: t },
+      { id: h.water, family_id: f, name: '물 마시기', kind: 'check', sort_order: 11, created_at: t },
+    ],
+    checks,
+    workouts,
+    verses: [{ id: 'v1', family_id: f, day: seoulToday, book: '시편', chapter: 23, verse_start: 1, verse_end: 2, body: '(테스트 데이터입니다. 실제 성경 본문이 아닙니다.)', translation: '테스트 번역본', source: '테스트 입력', created_by: m.sis, created_at: t }],
+  };
+}
+
+try {
+  // 1) 설정 전 화면
+  {
+    const { ctx, page, errors } = await newPage({ config: emptyConfig });
+    await page.goto(BASE);
+    ok(await page.getByText('아직 데이터베이스가 연결되지 않았어요').isVisible(), '설정 전: 연결 필요 안내 표시');
+    await shot(page, '00-setup-needed');
+    ok(!errors.length, `설정 전: 콘솔 오류 없음 ${errors.join(' | ')}`);
+    await ctx.close();
+  }
+
+  // 2) 가입 → 가족 만들기 → 체크 → 운동 → 항목 추가
+  {
+    const { ctx, page, errors } = await newPage();
+    await page.goto(`${BASE}#/join?code=ab12cd34`);
+    await page.getByRole('tab', { name: '회원가입' }).waitFor();
+    ok(await page.getByText('초대 코드 AB12CD34').isVisible(), '초대 링크: 코드 저장 안내');
+    await shot(page, '01-auth');
+    await page.getByRole('tab', { name: '회원가입' }).click();
+    await page.getByLabel('이메일').fill('new@example.com');
+    await page.getByLabel('비밀번호', { exact: true }).fill('short');
+    await page.getByRole('button', { name: '가입하기' }).click();
+    ok(await page.getByText('8자 이상이어야').isVisible(), '가입: 짧은 비밀번호 거부');
+    await page.getByLabel('비밀번호', { exact: true }).fill('correct-horse-1');
+    await page.getByLabel('비밀번호 확인').fill('correct-horse-1');
+    await page.getByRole('button', { name: '가입하기' }).click();
+    await page.getByRole('heading', { name: '가족 공간 연결' }).waitFor();
+    ok(await page.getByLabel('초대 코드').inputValue() === 'AB12CD34', '연결: 초대 코드 자동 입력');
+    await page.getByRole('button', { name: '참여하기' }).click();
+    ok(await page.getByText('가족이 부를 내 이름').isVisible(), '연결: 이름 필수');
+    await page.getByLabel('내 이름').fill('지민');
+    await page.getByRole('button', { name: '참여하기' }).click();
+    await page.getByText('초대 코드가 맞지 않아요').waitFor();
+    ok(true, '연결: 틀린 초대 코드 안내');
+    await shot(page, '02-onboarding-join-error');
+    await page.getByRole('tab', { name: '새로 만들기' }).click();
+    await page.getByLabel('가족 공간 이름').fill('지민네');
+    await page.getByLabel('내 이름').fill('지민');
+    await page.getByText('보라').click();
+    await page.getByRole('button', { name: '가족 공간 만들기' }).click();
+    await page.getByRole('heading', { name: '오늘의 말씀' }).waitFor();
+    ok(await page.getByText('이 날짜에 등록된 말씀이 없어요').isVisible(), '오늘: 말씀 없음 상태');
+    ok(await page.getByText('아직 운동 기록이 없어요').isVisible(), '오늘: 운동 기록 없음 상태');
+
+    const check = page.getByRole('button', { name: '성경 읽기 완료로 표시' });
+    await check.click();
+    await page.getByRole('button', { name: '성경 읽기 완료 취소' }).waitFor();
+    ok(true, '오늘: 성경 읽기 체크');
+
+    await page.getByRole('button', { name: '기록하기' }).click();
+    await page.getByRole('button', { name: '기록하기' }).last().click();
+    ok(await page.getByText('운동 종류를 적어 주세요').waitFor({ timeout: 3000 }).then(() => true, () => false), '운동: 종류 필수');
+    await page.getByLabel('운동 종류').fill('달리기');
+    await page.getByLabel('시간(분)').fill('30');
+    await page.getByLabel('메모').fill('한강 한 바퀴');
+    await page.getByRole('dialog').getByRole('button', { name: '기록하기' }).click();
+    await page.getByText('한강 한 바퀴').waitFor();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+    ok(await page.getByText('30분').isVisible(), '운동: 기록 저장 후 표시');
+    await shot(page, '03-today-after-first-records');
+
+    await page.getByRole('button', { name: '달리기 기록 수정' }).click();
+    await page.locator('.sheet-backdrop.open').waitFor();
+    await page.waitForTimeout(350); // 열림 애니메이션과 자동 포커스가 끝난 뒤 입력
+    await page.getByLabel('횟수').fill('0');
+    await page.getByRole('button', { name: '저장' }).click();
+    ok(await page.getByText('횟수는 1 이상의 정수').waitFor({ timeout: 3000 }).then(() => true, () => false), '운동 수정: 잘못된 횟수 거부');
+    await page.getByLabel('횟수').fill('');
+    await page.getByRole('button', { name: '이 기록 삭제' }).click();
+    await page.getByRole('dialog', { name: '기록 삭제' }).getByRole('button', { name: '삭제' }).click();
+    await page.getByText('아직 운동 기록이 없어요').waitFor();
+    ok(true, '운동: 삭제');
+
+    await page.getByRole('link', { name: '가족' }).click();
+    await page.getByRole('button', { name: '항목 추가' }).click();
+    await page.getByLabel('이름').fill('감사 일기');
+    await page.getByRole('button', { name: '추가', exact: true }).click();
+    await page.getByText('감사 일기').waitFor();
+    ok(true, '항목: 감사 일기 추가');
+    await shot(page, '04-family-new');
+    await page.getByRole('link', { name: '오늘' }).click();
+    await page.getByRole('button', { name: '감사 일기 완료로 표시' }).waitFor();
+    ok(true, '오늘: 새 항목 체크 버튼');
+
+    // 오프라인
+    await ctx.setOffline(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await page.getByText('인터넷에 연결되어 있지 않아요').first().waitFor();
+    ok(await page.getByRole('button', { name: '감사 일기 완료로 표시' }).isDisabled(), '오프라인: 저장 버튼 비활성');
+    await shot(page, '05-offline');
+    await ctx.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+
+    // 서버 오류
+    await page.evaluate(() => { window.__MOCK_FAIL__ = true; });
+    await page.getByRole('button', { name: '감사 일기 완료로 표시' }).click();
+    await page.locator('#toast[data-kind="error"]').waitFor();
+    ok(await page.locator('#save-status').textContent() === '저장 실패', '오류: 저장 실패 표시');
+    await page.evaluate(() => { window.__MOCK_FAIL__ = false; });
+
+    // 새로고침 후 유지(목 백엔드 기준)
+    await page.reload();
+    await page.getByRole('button', { name: '성경 읽기 완료 취소' }).waitFor();
+    ok(true, '새로고침 후 기록 유지');
+    ok(!errors.filter((e) => !/Failed to fetch|ERR_INTERNET_DISCONNECTED/.test(e)).length, `흐름: 예상 밖 콘솔 오류 없음 ${errors.join(' | ')}`);
+    await ctx.close();
+  }
+
+  // 3) 가족 3명 데이터: 오늘·달력·상세
+  for (const mobile of [true, false]) {
+    const tag = mobile ? 'm' : 'd';
+    const { ctx, page, errors } = await newPage({ mobile, seed: seedFamily() });
+    await page.goto(`${BASE}#/today`);
+    await page.getByRole('heading', { name: '오늘의 말씀' }).waitFor();
+    ok(await page.getByText('저녁 먹고 아파트 앞에서').isVisible(), `[${tag}] 오늘: 동생의 운동 기록이 보임`);
+    await shot(page, `10-${tag}-today-family`);
+    await page.goto(`${BASE}#/calendar?m=${prevYM}`);
+    await page.locator('.cal-grid .mark').first().waitFor();
+    const marks = await page.locator('.cal-grid .mark').count();
+    ok(marks > 30, `[${tag}] 달력: 표시 ${marks}개`);
+    await shot(page, `11-${tag}-calendar`);
+    await page.getByRole('button', { name: '동생', exact: true }).click();
+    await page.getByRole('button', { name: '운동', exact: true }).click();
+    const filtered = await page.locator('.cal-grid .mark').count();
+    ok(filtered > 0 && filtered < marks, `[${tag}] 필터: 동생+운동 ${filtered}개`);
+    await shot(page, `12-${tag}-calendar-filtered`);
+    await page.locator('.cal-grid button.cal-cell').nth(4).click();
+    await page.getByRole('button', { name: '이 날짜 기록하기' }).waitFor();
+    await shot(page, `13-${tag}-day-detail`);
+    await page.getByRole('button', { name: '이 날짜 기록하기' }).click();
+    await page.getByText('오늘로 돌아가기').waitFor();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+    ok(true, `[${tag}] 상세 → 지난 날짜 기록 화면`);
+    await page.goto(`${BASE}#/family`);
+    await page.getByText('K7PM 3XQA').waitFor();
+    ok(await page.locator('.sheet-backdrop').count() === 0, `[${tag}] 화면 이동 시 열린 시트 정리`);
+    await shot(page, `14-${tag}-family`);
+    ok(!errors.length, `[${tag}] 콘솔 오류 없음 ${errors.join(' | ')}`);
+    await ctx.close();
+  }
+
+  // 4) 말씀 등록 검증
+  {
+    const seed = seedFamily();
+    seed.verses = [];
+    const { ctx, page } = await newPage({ seed });
+    await page.goto(`${BASE}#/today`);
+    await page.getByRole('button', { name: '말씀 등록' }).click();
+    await page.getByRole('combobox', { name: '성경' }).fill('시편');
+    await page.getByLabel('장').fill('151');
+    await page.getByLabel('시작 절').fill('1');
+    await page.getByLabel('본문').fill('(테스트)');
+    await page.getByLabel('번역본').fill('테스트');
+    await page.getByLabel('출처').fill('테스트');
+    await page.getByRole('button', { name: '저장' }).click();
+    ok(await page.getByText('시편은 1~150장까지').isVisible(), '말씀: 없는 장 거부');
+    await page.getByLabel('장').fill('23');
+    await shot(page, '20-verse-form');
+    await page.getByRole('button', { name: '저장' }).click();
+    await page.getByText('시편 23:1').waitFor();
+    ok(true, '말씀: 등록 후 번역본·출처·장절 표시');
+    await ctx.close();
+  }
+
+  // 5) PWA: 서비스 워커 등록과 manifest
+  {
+    const { ctx, page } = await newPage({ sw: 'allow', config: emptyConfig });
+    await page.goto(BASE);
+    const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
+    ok(reg, 'PWA: 서비스 워커 활성');
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v1')).keys()).length);
+    ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
+    const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
+    ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');
+    await ctx.close();
+  }
+} catch (e) {
+  failures++;
+  console.error('FAIL - 예외:', e);
+} finally {
+  await browser.close();
+  server.kill();
+}
+console.log(failures ? `\n실패 ${failures}건` : '\n모든 화면 테스트 통과');
+process.exit(failures ? 1 : 0);

@@ -10,24 +10,9 @@ function check({ data, error }) {
   return data;
 }
 
-// ── 인증 ──────────────────────────────────────────────
-const redirectTo = () => `${location.origin}${location.pathname}`;
-
-export async function signUp(email, password) {
-  return check(await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo() } }));
-}
-export async function signIn(email, password) {
-  return check(await sb.auth.signInWithPassword({ email, password }));
-}
-export async function sendPasswordReset(email) {
-  return check(await sb.auth.resetPasswordForEmail(email, { redirectTo: `${redirectTo()}?reset=1` }));
-}
-export async function updatePassword(password) {
-  return check(await sb.auth.updateUser({ password }));
-}
-export async function signOut() {
-  const { error } = await sb.auth.signOut();
-  if (error) throw error;
+// ── 인증: 가입 없이 기기마다 익명 계정 ─────────────────
+export async function signInAnonymously() {
+  return check(await sb.auth.signInAnonymously());
 }
 
 // ── 가족 공간 ─────────────────────────────────────────

@@ -2,6 +2,7 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import * as api from './api.js';
 import * as D from './dates.js';
 import { COLORS, colorName } from './colors.js';
+import { ICONS, ICON_KEYS, iconKeyOf, iconSvg, suggestIcon } from './icons.js';
 import {
   h, clear, toast, saving, saveStatusEl, closeAllSheets, friendlyError, openSheet, confirmSheet, field, busy,
 } from './ui.js';
@@ -50,7 +51,6 @@ function saveFilter() { storage.set(FILTER_KEY, JSON.stringify(state.filter)); }
 const memberById = (id) => state.members.find((m) => m.id === id);
 const habitById = (id) => state.habits.find((x) => x.id === id);
 const exerciseHabit = () => state.habits.find((x) => x.kind === 'exercise');
-const shapeOf = (kind) => ({ bible: 'circle', exercise: 'square' }[kind] || 'ring');
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const inviteLink = (code) => `${location.origin}${location.pathname}#/join?code=${code}`;
@@ -730,15 +730,16 @@ function checkRow(habit, day, isFuture) {
   btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
   return h('div', { class: 'row habit-row' },
     h('div', { class: 'habit-main' },
-      h('div', { class: 'habit-name' }, swatchShape(habit.kind), habit.name),
+      h('div', { class: 'habit-name' }, habitIcon(habit), habit.name),
       whoChips(doneIds),
     ),
     btn,
   );
 }
 
-function swatchShape(kind) {
-  return h('span', { class: `kind-mark ${shapeOf(kind)}`, 'aria-hidden': 'true' });
+// 항목 아이콘(무채색). 구성원 색이 필요한 곳은 style color로 덮어씁니다.
+function habitIcon(habit, cls = 'icon habit-icon') {
+  return iconSvg(iconKeyOf(habit), { cls });
 }
 
 async function toggleCheck(habit, day, mine) {
@@ -769,7 +770,7 @@ function exerciseRow(habit, day, isFuture) {
   return h('div', { class: 'row habit-row column' },
     h('div', { class: 'habit-top' },
       h('div', { class: 'habit-main' },
-        h('div', { class: 'habit-name' }, swatchShape('exercise'), habit.name),
+        h('div', { class: 'habit-name' }, habitIcon(habit), habit.name),
         whoChips(doneIds),
       ),
       h('button', {
@@ -933,7 +934,7 @@ function calendarView() {
       state.habits.map((x) => h('button', {
         class: 'chip', type: 'button', 'aria-pressed': String(state.filter.habit === x.id),
         onclick: () => { state.filter.habit = x.id; saveFilter(); render(); },
-      }, swatchShape(x.kind), x.name)),
+      }, habitIcon(x, 'icon chip-icon'), x.name)),
     ),
   );
 
@@ -951,28 +952,38 @@ function calendarView() {
     const marks = marksForDay(day);
     total += marks.length;
     const msgCount = state.data.messages.filter((x) => x.day === day).length;
-    const shown = marks.slice(0, 8);
+    const MAX_ICONS = 6; // 모바일 칸에 3개씩 두 줄
+    const shown = marks.length > MAX_ICONS ? marks.slice(0, MAX_ICONS - 1) : marks;
     const dow = (startDow + d - 1) % 7;
+    const summary = state.habits
+      .map((x) => [x.name, marks.filter((mk) => mk.habit.id === x.id).map((mk) => mk.member.display_name)])
+      .filter(([, who]) => who.length)
+      .map(([nm, who]) => `${nm} ${who.join('·')}`);
     cells.push(h('button', {
       class: `cal-cell ${msgCount ? 'has-msg' : ''} ${day === today ? 'today' : ''} ${day > today ? 'future' : ''} ${dow === 0 ? 'sun' : ''}`,
       type: 'button',
-      'aria-label': `${D.fmtShort(day)}, 기록 ${marks.length}개${msgCount ? `, 한마디 ${msgCount}개` : ''}`,
+      'aria-label': [D.fmtShort(day), ...(summary.length ? summary : ['기록 없음']), msgCount ? `한마디 ${msgCount}개` : null].filter(Boolean).join(', '),
       onclick: () => dayDetailSheet(day),
     },
     h('span', { class: 'cal-num' }, d),
     h('span', { class: 'cal-marks', 'aria-hidden': 'true' },
-      shown.map((mk) => h('span', { class: `mark ${shapeOf(mk.habit.kind)}`, style: { '--c': mk.member.color } })),
+      shown.map((mk) => { const ic = habitIcon(mk.habit, 'icon cal-icon'); ic.style.color = mk.member.color; return ic; }),
       marks.length > shown.length ? h('span', { class: 'mark-more' }, `+${marks.length - shown.length}`) : null,
     ),
     ));
   }
 
-  const legend = h('div', { class: 'legend' },
-    h('span', null, swatchShape('bible'), '성경 읽기'),
-    h('span', null, swatchShape('exercise'), '운동'),
-    state.habits.some((x) => x.kind === 'check') ? h('span', null, swatchShape('check'), '그 밖의 항목') : null,
-    h('span', null, h('span', { class: 'msg-dot-legend', 'aria-hidden': 'true' }), '한마디 있음'),
-    h('span', { class: 'legend-note' }, '색은 구성원을 나타내요.'),
+  const legend = h('div', { class: 'legend', role: 'group', 'aria-label': '달력 보는 법' },
+    h('div', { class: 'legend-row' },
+      h('span', { class: 'legend-title' }, '아이콘'),
+      state.habits.map((x) => h('span', { class: 'legend-item' }, habitIcon(x, 'icon legend-icon'), x.name)),
+      h('span', { class: 'legend-item' }, h('span', { class: 'msg-dot-legend', 'aria-hidden': 'true' }), '한마디 있음'),
+    ),
+    h('div', { class: 'legend-row' },
+      h('span', { class: 'legend-title' }, '색'),
+      state.members.map((m) => h('span', { class: 'legend-item' }, swatch(m.color, 'filled'), m.display_name)),
+    ),
+    h('p', { class: 'legend-note' }, '날짜를 누르면 그날 누가 무엇을 했는지 볼 수 있어요.'),
   );
 
   return h('div', null,
@@ -997,12 +1008,12 @@ function dayDetailSheet(day) {
       if (habit.kind === 'exercise') {
         const list = state.data.workouts.filter((w) => w.day === day);
         return h('section', { class: 'detail-block' },
-          h('h3', null, swatchShape('exercise'), habit.name),
+          h('h3', null, habitIcon(habit), habit.name),
           list.length ? h('ul', { class: 'entries' }, list.map((w) => workoutItem(w, { editable: false }))) : h('p', { class: 'hint' }, '기록 없음'));
       }
       const done = new Set(state.data.checks.filter((c) => c.day === day && c.habit_id === habit.id).map((c) => c.member_id));
       return h('section', { class: 'detail-block' },
-        h('h3', null, swatchShape(habit.kind), habit.name),
+        h('h3', null, habitIcon(habit), habit.name),
         whoChips(done));
     }),
     day <= D.todayISO()
@@ -1087,10 +1098,10 @@ function familyView() {
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '항목'),
       h('div', { class: 'group' },
-        state.habits.map((x) => row(h('span', { class: 'with-mark' }, swatchShape(x.kind), x.name), x.kind === 'check' ? null : '기본', () => habitSheet(x), { needsOnline: true })),
+        state.habits.map((x) => row(h('span', { class: 'with-mark' }, habitIcon(x), x.name), x.kind === 'check' ? null : '기본', () => habitSheet(x), { needsOnline: true })),
         row('항목 추가', null, () => habitSheet(null), { needsOnline: true }),
       ),
-      h('p', { class: 'hint pad' }, '물 마시기, 독서, 감사 일기처럼 가족이 함께 체크할 항목을 더할 수 있어요.'),
+      h('p', { class: 'hint pad' }, '물 마시기, 독서, 감사 일기처럼 가족이 함께 체크할 항목을 더할 수 있어요. 항목을 누르면 이름과 아이콘을 바꿀 수 있어요.'),
     ),
 
     !isStandalone() ? h('section', { class: 'section' },
@@ -1197,8 +1208,31 @@ function memberSheet(m) {
   ));
 }
 
+function iconPicker(selected, onChange) {
+  const group = `icon-${Math.random().toString(36).slice(2, 7)}`;
+  const inputs = {};
+  const wrap = h('div', { class: 'icon-picker', role: 'radiogroup', 'aria-label': '아이콘' },
+    ICON_KEYS.map((key) => {
+      const input = h('input', { type: 'radio', name: group, value: key, checked: key === selected, onchange: () => onChange(key, true) });
+      inputs[key] = input;
+      return h('label', { class: 'icon-opt' }, input, iconSvg(key, { cls: 'icon icon-opt-svg' }), h('span', { class: 'icon-opt-name' }, ICONS[key].label));
+    }),
+  );
+  wrap.select = (key) => { if (inputs[key]) inputs[key].checked = true; };
+  return wrap;
+}
+
 function habitSheet(habit) {
+  const isDefault = habit && habit.kind !== 'check';
+  let icon = habit ? iconKeyOf(habit) : 'check';
+  let iconTouched = Boolean(habit);
   const name = h('input', { type: 'text', maxlength: '20', value: habit?.name || '', placeholder: '예: 물 마시기' });
+  const picker = iconPicker(icon, (key, byUser) => { icon = key; if (byUser) iconTouched = true; });
+  name.addEventListener('input', () => {
+    if (iconTouched) return;
+    const hint = suggestIcon(name.value);
+    if (hint) { icon = hint; picker.select(hint); }
+  });
   const err = h('p', { class: 'form-error', role: 'alert' });
   const btn = h('button', { class: 'btn primary wide', type: 'submit' }, habit ? '저장' : '추가');
   const sheet = openSheet(habit ? '항목 수정' : '항목 추가', h('form', {
@@ -1211,11 +1245,11 @@ function habitSheet(habit) {
       busy(btn, true, '저장 중…');
       try {
         if (habit) {
-          const saved = await saving(() => api.renameHabit(habit.id, nm), { success: '저장했어요.' });
+          const saved = await saving(() => api.updateHabit(habit.id, { name: nm, icon }), { success: '저장했어요.' });
           state.habits = state.habits.map((x) => (x.id === saved.id ? saved : x));
         } else {
           const order = Math.max(10, ...state.habits.map((x) => x.sort_order)) + 1;
-          const saved = await saving(() => api.addHabit(state.family.id, nm, order), { success: '항목을 추가했어요.' });
+          const saved = await saving(() => api.addHabit(state.family.id, nm, order, icon), { success: '항목을 추가했어요.' });
           state.habits.push(saved);
         }
         sheet.close();
@@ -1224,7 +1258,9 @@ function habitSheet(habit) {
     },
   },
   field('이름', name),
-  habit && habit.kind !== 'check' ? h('p', { class: 'hint' }, '기본 항목은 이름만 바꿀 수 있어요.') : null,
+  h('div', { class: 'field' }, h('span', { class: 'label' }, '아이콘'), picker,
+    h('p', { class: 'hint' }, '달력과 항목 화면에 이 아이콘이 구성원 색으로 표시돼요.')),
+  isDefault ? h('p', { class: 'hint' }, '기본 항목은 지울 수 없고, 이름과 아이콘만 바꿀 수 있어요.') : null,
   err, btn,
   habit && habit.kind === 'check' ? h('button', {
     class: 'btn danger-text wide', type: 'button',

@@ -1,0 +1,414 @@
+/* 하루함께 — 모바일 우선 스타일 */
+:root {
+  --bg: #F5F5F7;
+  --surface: #FFFFFF;
+  --surface-2: #EDEDF0;
+  --text: #1D1D1F;
+  --text-2: #5F5F66;
+  --text-3: #8E8E93;
+  --line: rgba(0, 0, 0, 0.08);
+  --line-strong: rgba(0, 0, 0, 0.16);
+  --ink: #1D1D1F;
+  --on-ink: #FFFFFF;
+  --accent: #23695A;
+  --danger: #C8343A;
+  --sunday: #C8473D;
+  --warn-bg: #FFF3E0;
+  --warn-text: #7A4A00;
+  --radius: 16px;
+  --tabbar-h: 64px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --serif: "AppleMyungjo", "Noto Serif KR", "Nanum Myeongjo", serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000000;
+    --surface: #1C1C1E;
+    --surface-2: #2C2C2E;
+    --text: #F5F5F7;
+    --text-2: #AEAEB2;
+    --text-3: #7C7C80;
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.2);
+    --ink: #F5F5F7;
+    --on-ink: #000000;
+    --accent: #6CC3AE;
+    --danger: #FF6B6F;
+    --sunday: #FF7A70;
+    --warn-bg: #3A2A10;
+    --warn-text: #FFD9A0;
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+body.no-scroll { overflow: hidden; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* ── 시작 화면 ─────────────────────────────── */
+.boot { min-height: 100vh; min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 16px; color: var(--text-3); }
+.boot p { margin: 0; font-size: 15px; }
+.boot-mark, .app-mark {
+  width: 72px; height: 72px; border-radius: 18px;
+  background: url("../icons/icon-192.png") center / cover;
+}
+.app-mark { width: 64px; height: 64px; border-radius: 16px; }
+
+/* ── 한 장짜리 화면 (로그인, 연결) ─────────── */
+.center-page {
+  max-width: 440px; margin: 0 auto;
+  padding: calc(48px + env(safe-area-inset-top, 0px)) 20px calc(40px + var(--safe-b));
+  display: flex; flex-direction: column; gap: 20px;
+}
+.auth-head { display: grid; gap: 6px; justify-items: start; margin-bottom: 4px; }
+.auth-head .app-mark { margin-bottom: 14px; }
+
+.title { font-size: 32px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 700; margin: 0; }
+.lead { font-size: 19px; color: var(--text-2); margin: 0; }
+.muted { color: var(--text-2); margin: 0; }
+.hint { font-size: 14px; color: var(--text-2); margin: 0; }
+.hint.pad { padding: 8px 16px 0; }
+.note { font-size: 15px; background: var(--surface); border-radius: 12px; padding: 12px 14px; margin: 0; }
+.prose p, .prose ol { margin: 0 0 10px; }
+.prose ol { padding-left: 20px; }
+
+/* ── 폼 ───────────────────────────────────────── */
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field label, .field .label { font-size: 14px; font-weight: 600; color: var(--text-2); }
+input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], textarea {
+  width: 100%; min-height: 50px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--surface);
+  font-size: 17px;
+  appearance: none;
+}
+textarea { resize: vertical; line-height: 1.5; }
+input:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+input[type="file"] { font-size: 15px; }
+.code-input { letter-spacing: 0.2em; text-transform: uppercase; font-weight: 600; }
+.mono, .code-sample { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+.code-sample { margin: 0; padding: 10px 12px; background: var(--surface-2); border-radius: 10px; overflow-x: auto; }
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.three-col { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.form-error { color: var(--danger); font-size: 15px; margin: 0; min-height: 0; }
+.form-error:empty { display: none; }
+.error-list { margin: 6px 0 0; padding-left: 18px; color: var(--danger); font-size: 14px; }
+.csv-report p { margin: 0; font-weight: 600; }
+
+/* ── 버튼 ─────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 48px; padding: 0 22px;
+  border: 0; border-radius: 999px;
+  font-size: 17px; font-weight: 600;
+  transition: opacity .15s, transform .1s;
+}
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { opacity: 0.45; }
+.btn.wide { width: 100%; }
+.btn.small { min-height: 40px; padding: 0 16px; font-size: 15px; }
+.btn.primary { background: var(--ink); color: var(--on-ink); }
+.btn.secondary { background: var(--surface-2); color: var(--text); }
+.btn.plain { background: transparent; color: var(--text-2); }
+.btn.danger { background: var(--danger); color: #fff; }
+.btn.danger-text { background: transparent; color: var(--danger); }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn-row .btn { flex: 1; }
+.btn-col { display: flex; flex-direction: column; gap: 8px; }
+.text-btn {
+  background: none; border: 0; padding: 8px 0; min-height: 40px;
+  color: var(--accent); font-size: 16px; font-weight: 500; align-self: flex-start;
+}
+.text-btn.center { align-self: center; }
+.text-btn:disabled { opacity: 0.4; }
+.icon-btn {
+  width: 44px; height: 44px; border-radius: 50%;
+  border: 0; background: var(--surface); color: var(--text);
+  font-size: 26px; line-height: 1; display: grid; place-items: center; padding-bottom: 3px;
+}
+
+.segmented { display: flex; background: var(--surface-2); border-radius: 12px; padding: 3px; }
+.segmented button {
+  flex: 1; min-height: 42px; border: 0; border-radius: 10px; background: transparent;
+  font-size: 15px; font-weight: 600; color: var(--text-2);
+}
+.segmented button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+
+/* ── 셸 ───────────────────────────────────────── */
+.shell { min-height: 100vh; min-height: 100dvh; padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 24px); }
+.topbar {
+  position: sticky; top: 0; z-index: 10;
+  padding-top: env(safe-area-inset-top, 0px);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(18px); backdrop-filter: saturate(180%) blur(18px);
+  border-bottom: 1px solid var(--line);
+}
+.topbar-inner {
+  max-width: 920px; margin: 0 auto; height: 48px; padding: 0 20px;
+  display: flex; align-items: center; gap: 16px;
+}
+.family-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.save-status { margin-left: auto; font-size: 13px; color: var(--text-3); white-space: nowrap; }
+.save-status[data-kind="error"] { color: var(--danger); }
+.save-status[data-kind="saved"] { color: var(--accent); }
+
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  height: calc(var(--tabbar-h) + var(--safe-b)); padding-bottom: var(--safe-b);
+  display: flex; justify-content: space-around;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(18px); backdrop-filter: saturate(180%) blur(18px);
+  border-top: 1px solid var(--line);
+}
+.tab {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  text-decoration: none; font-size: 12px; font-weight: 600; color: var(--text-3);
+}
+.tab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tab[aria-current="page"] { color: var(--text); }
+.topnav { display: none; }
+
+.banner {
+  max-width: 920px; margin: 12px auto 0; padding: 12px 16px;
+  background: var(--warn-bg); color: var(--warn-text); font-size: 15px; border-radius: 12px;
+}
+.shell > .banner { margin: 12px 16px 0; }
+
+.page { max-width: 680px; margin: 0 auto; padding: 0 16px; }
+.page-head { padding: 24px 4px 8px; display: grid; gap: 4px; }
+.page-head .text-btn { justify-self: start; padding-top: 0; }
+.eyebrow { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-2); }
+.date-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.date-nav { display: flex; gap: 8px; flex-shrink: 0; }
+
+.section { margin-top: 28px; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; }
+.section-title { font-size: 15px; font-weight: 600; color: var(--text-2); margin: 0 4px 8px; }
+.section-head .section-title { margin-bottom: 8px; }
+.section-head .text-btn { padding: 0 4px; min-height: 32px; }
+
+/* 그룹 목록 */
+.group { background: var(--surface); border-radius: var(--radius); overflow: hidden; }
+.group-body { padding: 18px; }
+.row {
+  width: 100%; min-height: 56px; padding: 12px 16px;
+  display: flex; align-items: center; gap: 12px;
+  background: transparent; border: 0; text-align: left;
+  position: relative;
+}
+.row + .row::before, .group > * + .row::before, .row + .invite::before {
+  content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--line);
+}
+.row.link:active:not(:disabled) { background: var(--surface-2); }
+.row.link:disabled { opacity: 0.5; }
+.row.danger .row-label { color: var(--danger); }
+.row-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row-label.small { font-size: 15px; color: var(--text-2); }
+.row-value { color: var(--text-3); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
+.chev { color: var(--text-3); font-size: 22px; line-height: 1; }
+.tag { font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--surface-2); border-radius: 6px; padding: 2px 7px; }
+.with-mark { display: inline-flex; align-items: center; gap: 10px; }
+
+/* 색 표시 */
+.swatch { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+.swatch.filled { background: var(--c); }
+.swatch.outline { box-shadow: inset 0 0 0 1.5px var(--c); }
+.swatch.big { width: 14px; height: 14px; }
+
+.kind-mark { width: 10px; height: 10px; flex-shrink: 0; display: inline-block; color: var(--text-2); }
+.kind-mark.circle { border-radius: 50%; background: currentColor; }
+.kind-mark.square { border-radius: 2px; background: currentColor; }
+.kind-mark.ring { border-radius: 50%; box-shadow: inset 0 0 0 2px currentColor; }
+
+/* ── 오늘: 말씀 ─────────────────────────────── */
+.verse { margin: 0; background: var(--surface); border-radius: var(--radius); padding: 22px 20px 18px; }
+.verse blockquote { margin: 0 0 14px; font-family: var(--serif); font-size: 20px; line-height: 1.7; white-space: pre-line; }
+.verse figcaption { display: grid; gap: 2px; }
+.verse-ref { font-size: 15px; font-weight: 700; }
+.verse-meta { font-size: 13px; color: var(--text-2); }
+.verse.compact { padding: 16px; background: var(--bg); }
+.verse.compact blockquote { font-size: 17px; }
+.empty-verse { display: grid; gap: 10px; justify-items: start; }
+.empty-verse p { margin: 0; }
+
+/* ── 오늘: 항목 ─────────────────────────────── */
+.habit-row { padding: 14px 16px; align-items: center; }
+.habit-row.column { flex-direction: column; align-items: stretch; gap: 10px; }
+.habit-top { display: flex; align-items: center; gap: 12px; }
+.habit-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.habit-name { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
+.who { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.who-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-3); }
+.who-chip.done { color: var(--text); font-weight: 600; }
+
+.check-btn {
+  width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%;
+  border: 2px solid var(--line-strong); background: transparent;
+  display: grid; place-items: center; padding: 0;
+  transition: background .15s, border-color .15s, transform .1s;
+}
+.check-btn svg { width: 26px; height: 26px; fill: none; stroke: var(--text-3); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0.35; }
+.check-btn.on { background: var(--c); border-color: var(--c); }
+.check-btn.on svg { stroke: #fff; opacity: 1; }
+.check-btn:active:not(:disabled) { transform: scale(0.92); }
+.check-btn:disabled:not(.pending) { opacity: 0.4; }
+.check-btn.pending { opacity: 0.6; animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+
+.entries { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.entry {
+  width: 100%; display: flex; align-items: stretch; gap: 12px;
+  padding: 10px 12px; border-radius: 12px; border: 0; background: var(--bg); text-align: left;
+}
+.entry.mine:active:not(:disabled) { background: var(--surface-2); }
+.entry .chev { align-self: center; }
+.entry-bar { width: 4px; border-radius: 2px; background: var(--c); flex-shrink: 0; }
+.entry-text { flex: 1; min-width: 0; }
+.entry-title { font-size: 16px; }
+.entry-meta { color: var(--text-2); }
+.entry-note { margin: 2px 0 0; font-size: 14px; color: var(--text-2); white-space: pre-line; }
+
+.empty { text-align: center; color: var(--text-2); padding: 32px 16px; display: grid; gap: 12px; justify-items: center; }
+.empty p { margin: 0; }
+
+/* ── 달력 ─────────────────────────────────────── */
+.filters { display: grid; gap: 8px; margin: 8px 0 16px; }
+.chip-row { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 4px; scrollbar-width: none; }
+.chip-row::-webkit-scrollbar { display: none; }
+.chip {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 7px;
+  min-height: 38px; padding: 0 14px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: var(--surface);
+  font-size: 15px; font-weight: 500; white-space: nowrap;
+}
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.chip[aria-pressed="true"] .kind-mark { color: var(--on-ink); }
+.chip[aria-pressed="true"] .swatch { box-shadow: 0 0 0 2px var(--on-ink); }
+
+.calendar { background: var(--surface); border-radius: var(--radius); padding: 12px 8px; }
+.cal-head, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-head span { text-align: center; font-size: 12px; font-weight: 600; color: var(--text-3); padding-bottom: 6px; }
+.cal-head span:first-child { color: var(--sunday); }
+.cal-grid { gap: 2px; }
+.cal-cell {
+  min-height: 68px; padding: 6px 4px; border: 0; border-radius: 10px; background: transparent;
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+}
+.cal-cell.blank { pointer-events: none; }
+button.cal-cell:active { background: var(--surface-2); }
+.cal-num { font-size: 15px; font-weight: 500; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; }
+.cal-cell.sun .cal-num { color: var(--sunday); }
+.cal-cell.future .cal-num { color: var(--text-3); }
+.cal-cell.today .cal-num { background: var(--ink); color: var(--on-ink); font-weight: 700; }
+.cal-marks { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px; max-width: 40px; }
+.mark { width: 7px; height: 7px; display: block; }
+.mark.circle { border-radius: 50%; background: var(--c); }
+.mark.square { border-radius: 1.5px; background: var(--c); }
+.mark.ring { border-radius: 50%; box-shadow: inset 0 0 0 1.6px var(--c); }
+.mark-more { font-size: 10px; color: var(--text-2); line-height: 7px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 12px 6px 0; font-size: 13px; color: var(--text-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-note { flex-basis: 100%; color: var(--text-3); }
+
+/* 상세 */
+.detail { display: grid; gap: 18px; }
+.detail-block h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 16px; }
+
+/* ── 가족 ─────────────────────────────────────── */
+.invite { padding: 16px; display: grid; gap: 14px; position: relative; }
+.invite-code { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.rt { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 14px; color: var(--text-2); }
+.rt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+.rt-on .rt-dot { background: #2FA36B; }
+.rt-connecting .rt-dot { background: #D9A21B; }
+.rt-error .rt-dot { background: var(--danger); }
+
+.color-picker { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.color-opt { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; border-radius: 12px; cursor: pointer; }
+.color-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.color-dot { width: 36px; height: 36px; border-radius: 50%; background: var(--c); }
+.color-name { font-size: 12px; color: var(--text-2); text-align: center; line-height: 1.3; }
+.color-opt:has(input:checked) { background: var(--surface-2); }
+.color-opt:has(input:checked) .color-dot { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--c); }
+.color-opt:has(input:focus-visible) { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); }
+
+/* ── 바텀시트 ───────────────────────────────── */
+.sheet-backdrop {
+  position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, 0.32);
+  display: flex; align-items: flex-end; justify-content: center;
+  opacity: 0; transition: opacity .2s;
+}
+.sheet-backdrop.open { opacity: 1; }
+.sheet {
+  width: 100%; max-height: 92vh; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--surface); border-radius: 20px 20px 0 0;
+  padding: 0 20px calc(24px + var(--safe-b));
+  transform: translateY(24px); transition: transform .22s ease-out;
+}
+.sheet-backdrop.open .sheet { transform: none; }
+.sheet-head {
+  position: sticky; top: 0; z-index: 1; background: var(--surface);
+  display: flex; align-items: center; justify-content: space-between; padding: 18px 0 12px;
+}
+.sheet-head h2 { margin: 0; font-size: 20px; }
+.sheet-head .text-btn { align-self: center; }
+.sheet-text { margin: 0 0 16px; color: var(--text-2); }
+
+/* ── 토스트 ─────────────────────────────────── */
+#toast {
+  position: fixed; left: 50%; z-index: 60;
+  bottom: calc(var(--tabbar-h) + var(--safe-b) + 16px);
+  transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+  max-width: min(92vw, 480px); width: max-content;
+  padding: 12px 18px; border-radius: 14px;
+  background: var(--ink); color: var(--on-ink); font-size: 15px; text-align: center;
+  transition: opacity .2s, transform .2s;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast[data-kind="error"] { background: var(--danger); color: #fff; }
+
+/* ── 태블릿·데스크톱 ─────────────────────── */
+@media (min-width: 700px) {
+  .sheet-backdrop { align-items: center; }
+  .sheet { max-width: 520px; border-radius: 20px; padding-bottom: 24px; }
+  .title { font-size: 40px; }
+  .page { padding: 0 24px; }
+  .cal-cell { min-height: 92px; }
+  .mark { width: 9px; height: 9px; }
+  .cal-marks { max-width: 72px; gap: 4px; }
+}
+@media (min-width: 900px) {
+  .tabbar { display: none; }
+  .shell { padding-bottom: 48px; }
+  .topnav { display: flex; gap: 4px; margin: 0 auto; }
+  .topnav .tab { flex-direction: row; gap: 6px; padding: 6px 14px; border-radius: 999px; font-size: 15px; }
+  .topnav .tab svg { width: 18px; height: 18px; }
+  .topnav .tab[aria-current="page"] { background: var(--surface-2); }
+  .save-status { margin-left: 0; min-width: 80px; text-align: right; }
+  .family-name { min-width: 80px; }
+  #toast { bottom: 32px; }
+  .page:has(.calendar) { max-width: 920px; }
+  .cal-cell { min-height: 104px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}

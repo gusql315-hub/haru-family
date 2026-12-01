@@ -287,13 +287,73 @@ try {
     await ctx.close();
   }
 
+  // 6) 같은 이름 막기 + 복구 코드로 새 휴대폰에서 돌아가기
+  {
+    const seed = seedFamily();
+    const { ctx, page, errors } = await newPage({ seed });
+    // 내 이름을 가족 중 다른 사람 이름으로 바꾸기 불가
+    await page.goto(`${BASE}#/family`);
+    await page.getByRole('button', { name: /엄마/ }).first().click();
+    await page.locator('.sheet-backdrop.open').waitFor();
+    await page.waitForTimeout(350);
+    await page.getByLabel('내 이름').fill(' 아빠 ');
+    await page.getByRole('button', { name: '저장' }).click();
+    ok(await page.getByText('가족 중에 같은 이름이 있어요').isVisible(), '이름: 가족 안 같은 이름으로 변경 불가');
+    await page.getByRole('button', { name: '닫기' }).click();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+
+    // 복구 코드 만들기
+    ok(await page.getByRole('button', { name: /복구 코드.*아직 없음/ }).isVisible(), '복구 코드: 처음엔 없음 표시');
+    await page.getByRole('button', { name: /복구 코드/ }).click();
+    await page.getByRole('button', { name: '복구 코드 만들기' }).click();
+    const codeEl = page.locator('.recovery-code');
+    await codeEl.waitFor();
+    const recovery = (await codeEl.textContent()).trim();
+    ok(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(recovery), `복구 코드: 12자리 표시 (${recovery})`);
+    await shot(page, '30-recovery-code');
+    await page.getByRole('button', { name: '적어 뒀어요' }).click();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+    ok(await page.getByRole('button', { name: /복구 코드.*만들어 둠/ }).isVisible(), '복구 코드: 만들어 둠 표시');
+
+    // 새 휴대폰: 이 기기의 열쇠(세션)가 바뀐 상황을 흉내
+    await page.evaluate(() => {
+      const db = JSON.parse(localStorage.getItem('mock-db'));
+      const user = { id: 'u-new-phone', is_anonymous: true };
+      db.users.push(user);
+      db.session = { user };
+      localStorage.setItem('mock-db', JSON.stringify(db));
+    });
+    await page.goto(`${BASE}#/join?code=K7PM3XQA`);
+    await page.reload();
+    await page.getByRole('button', { name: '참여하기' }).waitFor();
+    await page.getByLabel('내 이름').fill('엄마');
+    await page.getByRole('button', { name: '참여하기' }).click();
+    await page.getByText("이 가족에 이미 '엄마'").waitFor();
+    ok(true, '새 기기: 같은 이름으로 참여 막고 복구 코드 안내');
+    await shot(page, '31-name-taken');
+    await page.getByRole('button', { name: '휴대폰을 바꿨나요? 복구 코드로 돌아가기' }).click();
+    await page.getByLabel('복구 코드').fill('ABCD-EFGH-JKLM');
+    await page.getByRole('button', { name: '돌아가기' }).click();
+    await page.getByText('복구 코드가 맞지 않아요').waitFor();
+    ok(true, '복구: 틀린 코드 거부');
+    await page.getByLabel('복구 코드').fill(recovery.toLowerCase());
+    await shot(page, '32-restore');
+    await page.getByRole('button', { name: '돌아가기' }).click();
+    await page.getByRole('heading', { name: '가족에게 한마디' }).waitFor();
+    ok(await page.getByText('우리집').first().isVisible(), '복구: 예전 가족 공간으로 돌아옴');
+    await page.goto(`${BASE}#/family`);
+    ok(await page.getByRole('button', { name: /엄마.*나/ }).isVisible(), '복구: 예전 이름(엄마)으로 인식');
+    ok(!errors.length, `복구: 콘솔 오류 없음 ${errors.join(' | ')}`);
+    await ctx.close();
+  }
+
   // 5) PWA: 서비스 워커 등록과 manifest
   {
     const { ctx, page } = await newPage({ sw: 'allow', config: emptyConfig });
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v3')).keys()).length);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v4')).keys()).length);
     ok(cached >= 14, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');

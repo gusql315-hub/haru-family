@@ -7,7 +7,7 @@
 -- 보안 모델 요약
 --   * 한 사용자(auth.users)는 하나의 가족(families)에만 속합니다.
 --   * 모든 테이블에 RLS가 켜져 있고, "내 가족" 데이터만 읽을 수 있습니다.
---   * 기록(checks, workouts)은 본인 것만 추가·수정·삭제할 수 있습니다.
+--   * 기록(checks, workouts, messages)은 본인 것만 추가·수정·삭제할 수 있습니다.
 --   * 가족 만들기·참여·나가기·초대 코드 재발급은 RPC 함수로만 가능합니다.
 --   * anon(로그인 전) 역할은 어떤 테이블도 읽거나 쓸 수 없습니다.
 -- =====================================================================
@@ -387,3 +387,39 @@ grant execute on function public.my_family_id(), public.my_member_id(), public.i
 -- ---------------------------------------------------------------------
 alter publication supabase_realtime add table
   public.checks, public.workouts, public.verses, public.habits, public.members, public.families;
+
+-- ---------------------------------------------------------------------
+-- 6. 가족에게 한마디 (messages)
+--    날짜별로 가족에게 짧은 말을 남깁니다. 가족 모두 읽고, 쓴 사람만 고치거나 지울 수 있습니다.
+--    이미 위 1~5를 실행한 프로젝트라면 이 6번 부분만 따로 실행하면 됩니다.
+-- ---------------------------------------------------------------------
+create table public.messages (
+  id          uuid primary key default gen_random_uuid(),
+  family_id   uuid not null,
+  member_id   uuid not null,
+  day         date not null,
+  body        text not null check (char_length(btrim(body)) between 1 and 300),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  foreign key (family_id, member_id) references public.members (family_id, id) on delete cascade
+);
+create index messages_family_day on public.messages (family_id, day);
+create trigger messages_touch before update on public.messages for each row execute function public.touch_updated_at();
+
+alter table public.messages enable row level security;
+revoke all on public.messages from anon, authenticated;
+grant select, delete            on public.messages to authenticated;
+grant insert (family_id, member_id, day, body) on public.messages to authenticated;
+grant update (body)             on public.messages to authenticated;
+
+create policy messages_select on public.messages for select to authenticated
+  using (family_id = public.my_family_id());
+create policy messages_insert on public.messages for insert to authenticated
+  with check (family_id = public.my_family_id() and member_id = public.my_member_id());
+create policy messages_update on public.messages for update to authenticated
+  using (member_id = public.my_member_id())
+  with check (member_id = public.my_member_id());
+create policy messages_delete on public.messages for delete to authenticated
+  using (member_id = public.my_member_id());
+
+alter publication supabase_realtime add table public.messages;

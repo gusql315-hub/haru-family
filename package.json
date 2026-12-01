@@ -1,0 +1,15 @@
+{
+  "name": "haru-family",
+  "version": "1.0.0",
+  "private": true,
+  "description": "하루함께 — 가족이 함께 쓰는 성경 읽기·운동 기록 PWA (Supabase)",
+  "type": "module",
+  "scripts": {
+    "config": "node scripts/make-config.mjs",
+    "dev": "node scripts/serve.mjs",
+    "build": "node scripts/make-config.mjs",
+    "test:sql": "bash tests/run-sql-tests.sh",
+    "test:ui": "node tests/ui/run.mjs"
+  },
+  "engines": { "node": ">=18" }
+}

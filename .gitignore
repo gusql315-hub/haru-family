@@ -1,0 +1,4 @@
+.env
+node_modules/
+tests/ui/screens/
+.DS_Store

@@ -81,8 +81,8 @@ const rpcs = {
     const fid = uuid();
     db.families.push({ id: fid, name: p_family_name, invite_code: code(), created_by: uid(), created_at: now() });
     db.members.push({ id: uuid(), family_id: fid, user_id: uid(), display_name: p_display_name, color: p_color, role: 'owner', created_at: now() });
-    db.habits.push({ id: uuid(), family_id: fid, name: '성경 읽기', kind: 'bible', sort_order: 1, created_at: now() });
-    db.habits.push({ id: uuid(), family_id: fid, name: '운동', kind: 'exercise', sort_order: 2, created_at: now() });
+    db.habits.push({ id: uuid(), family_id: fid, name: '성경 읽기', kind: 'bible', sort_order: 1, icon: 'bible', created_at: now() });
+    db.habits.push({ id: uuid(), family_id: fid, name: '운동', kind: 'exercise', sort_order: 2, icon: 'dumbbell', created_at: now() });
     return fid;
   },
   join_family({ p_code, p_display_name, p_color }) {

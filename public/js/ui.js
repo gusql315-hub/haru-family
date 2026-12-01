@@ -28,8 +28,15 @@ export function h(tag, props, ...kids) {
   return el;
 }
 
+// 비운 요소를 돌려줍니다. 이 요소의 append는 null·false를 건너뛰어,
+// 조건부로 넣는 자식(예: cond ? h(...) : null)이 화면에 "null" 글자로 보이지 않게 합니다.
 export function clear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
+  if (!el.__safeAppend) {
+    const native = Element.prototype.append;
+    el.append = (...kids) => native.apply(el, kids.flat(Infinity).filter((c) => c != null && c !== false));
+    el.__safeAppend = true;
+  }
   return el;
 }
 

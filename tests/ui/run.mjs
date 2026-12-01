@@ -108,35 +108,38 @@ try {
     await ctx.close();
   }
 
-  // 2) 가입 → 가족 만들기 → 체크 → 운동 → 항목 추가
+  // 1-b) Supabase 익명 로그인이 꺼져 있을 때
+  {
+    const { ctx, page } = await newPage();
+    await ctx.addInitScript(() => { window.__MOCK_NO_ANON__ = true; });
+    await page.goto(BASE);
+    await page.getByText('익명 로그인').waitFor();
+    ok(true, '익명 로그인 꺼짐: 설정 안내 표시');
+    await shot(page, '00b-anon-disabled');
+    await ctx.close();
+  }
+
+  // 2) 이름만 입력 → 가족 만들기 → 체크 → 운동 → 항목 추가
   {
     const { ctx, page, errors } = await newPage();
     await page.goto(`${BASE}#/join?code=ab12cd34`);
-    await page.getByRole('tab', { name: '회원가입' }).waitFor();
-    ok(await page.getByText('초대 코드 AB12CD34').isVisible(), '초대 링크: 코드 저장 안내');
-    await shot(page, '01-auth');
-    await page.getByRole('tab', { name: '회원가입' }).click();
-    await page.getByLabel('이메일').fill('new@example.com');
-    await page.getByLabel('비밀번호', { exact: true }).fill('short');
-    await page.getByRole('button', { name: '가입하기' }).click();
-    ok(await page.getByText('8자 이상이어야').isVisible(), '가입: 짧은 비밀번호 거부');
-    await page.getByLabel('비밀번호', { exact: true }).fill('correct-horse-1');
-    await page.getByLabel('비밀번호 확인').fill('correct-horse-1');
-    await page.getByRole('button', { name: '가입하기' }).click();
-    await page.getByRole('heading', { name: '가족 공간 연결' }).waitFor();
-    ok(await page.getByLabel('초대 코드').inputValue() === 'AB12CD34', '연결: 초대 코드 자동 입력');
+    await page.getByRole('button', { name: '참여하기' }).waitFor();
+    ok(await page.getByText('이메일').count() === 0 && await page.getByText('비밀번호').count() === 0, '가입·로그인 화면 없이 바로 시작');
+    ok(await page.getByLabel('초대 코드').inputValue() === 'AB12CD34', '초대 링크: 코드 자동 입력');
+    await shot(page, '01-start-join');
     await page.getByRole('button', { name: '참여하기' }).click();
-    ok(await page.getByText('가족이 부를 내 이름').isVisible(), '연결: 이름 필수');
+    ok(await page.getByText('가족이 부를 내 이름').isVisible(), '시작: 이름 필수');
     await page.getByLabel('내 이름').fill('지민');
     await page.getByRole('button', { name: '참여하기' }).click();
     await page.getByText('초대 코드가 맞지 않아요').waitFor();
-    ok(true, '연결: 틀린 초대 코드 안내');
-    await shot(page, '02-onboarding-join-error');
-    await page.getByRole('tab', { name: '새로 만들기' }).click();
-    await page.getByLabel('가족 공간 이름').fill('지민네');
+    ok(true, '시작: 틀린 초대 코드 안내');
+    await shot(page, '02-start-join-error');
+    await page.getByRole('tab', { name: '새 가족 만들기' }).click();
+    ok(await page.getByLabel('가족 이름').inputValue() === '우리 가족', '새 가족: 가족 이름 기본값');
     await page.getByLabel('내 이름').fill('지민');
     await page.getByText('보라').click();
-    await page.getByRole('button', { name: '가족 공간 만들기' }).click();
+    await shot(page, '02b-start-create');
+    await page.getByRole('button', { name: '시작하기' }).click();
     await page.getByRole('heading', { name: '오늘의 말씀' }).waitFor();
     ok(await page.getByText('이 날짜에 등록된 말씀이 없어요').isVisible(), '오늘: 말씀 없음 상태');
     ok(await page.getByText('아직 운동 기록이 없어요').isVisible(), '오늘: 운동 기록 없음 상태');
@@ -267,7 +270,7 @@ try {
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v1')).keys()).length);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v2')).keys()).length);
     ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');

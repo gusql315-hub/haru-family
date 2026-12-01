@@ -546,3 +546,112 @@ revoke execute on function public.recovery_hash(text), public.create_recovery_co
 revoke execute on function public.recovery_hash(text) from authenticated;
 grant execute on function public.create_recovery_code(), public.recovery_status(), public.restore_member(text)
   to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 8. 이름 + 비밀번호로 다른 기기에서 들어오기
+--    비밀번호는 bcrypt 해시(pgcrypto)로만 보관합니다. 클라이언트는 이 테이블들에 접근할 수 없습니다.
+--    이미 위 1~7을 실행한 프로젝트라면 이 8번 부분만 따로 실행하면 됩니다.
+--    (7번의 복구 코드는 이 방식으로 대체되어 앱에서 쓰지 않습니다.)
+-- ---------------------------------------------------------------------
+create extension if not exists pgcrypto with schema extensions;
+
+create table public.member_passwords (
+  member_id   uuid primary key references public.members(id) on delete cascade,
+  pw_hash     text not null,
+  updated_at  timestamptz not null default now()
+);
+-- 구성원별 로그인 실패 기록(비밀번호 맞히기 방지)
+create table public.login_failures (
+  id          bigint generated always as identity primary key,
+  member_id   uuid not null references public.members(id) on delete cascade,
+  created_at  timestamptz not null default now()
+);
+create index login_failures_member_time on public.login_failures (member_id, created_at);
+
+alter table public.member_passwords enable row level security;
+alter table public.login_failures   enable row level security;
+revoke all on public.member_passwords, public.login_failures from anon, authenticated;
+
+-- 내 비밀번호 정하기/바꾸기 (4~64자)
+create or replace function public.set_my_password(p_password text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  mid uuid := public.my_member_id();
+begin
+  if mid is null then raise exception 'not_in_family'; end if;
+  if p_password is null or char_length(p_password) not between 4 and 64 then
+    raise exception 'password_length';
+  end if;
+  insert into public.member_passwords (member_id, pw_hash)
+  values (mid, extensions.crypt(p_password, extensions.gen_salt('bf', 10)))
+  on conflict (member_id) do update set pw_hash = excluded.pw_hash, updated_at = now();
+  delete from public.login_failures where member_id = mid;
+end $$;
+
+create or replace function public.has_password()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.member_passwords p where p.member_id = public.my_member_id())
+$$;
+
+-- 다른 기기에서 들어오기: 초대 코드 + 이름 + 비밀번호.
+-- 성공하면 그 구성원 자리가 이 기기로 옮겨지고, 예전 기기는 자리를 잃습니다.
+-- 실패는 예외 대신 결과로 돌려줍니다(실패 기록이 롤백되지 않도록).
+create or replace function public.login_member(p_code text, p_name text, p_password text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  fid uuid;
+  mid uuid;
+  hash text;
+  recent int;
+begin
+  if uid is null then raise exception 'not_authenticated'; end if;
+  if exists (select 1 from public.members where user_id = uid) then
+    return jsonb_build_object('ok', false, 'error', 'already_in_family');
+  end if;
+
+  -- 이 기기의 시도 횟수 제한(초대 코드 시도와 합산)
+  select count(*) into recent from public.invite_attempts
+   where user_id = uid and created_at > now() - interval '10 minutes';
+  if recent >= 10 then
+    return jsonb_build_object('ok', false, 'error', 'too_many_attempts');
+  end if;
+  insert into public.invite_attempts (user_id) values (uid);
+
+  select id into fid from public.families
+   where invite_code = upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'));
+  if fid is null then
+    return jsonb_build_object('ok', false, 'error', 'invalid_code');
+  end if;
+
+  select m.id, p.pw_hash into mid, hash
+    from public.members m left join public.member_passwords p on p.member_id = m.id
+   where m.family_id = fid and lower(btrim(m.display_name)) = lower(btrim(coalesce(p_name, '')));
+  if mid is null then
+    return jsonb_build_object('ok', false, 'error', 'wrong_login');
+  end if;
+  if hash is null then
+    return jsonb_build_object('ok', false, 'error', 'no_password');
+  end if;
+
+  -- 구성원별 잠금: 15분 안에 5번 틀리면 잠시 막음(기기를 바꿔 가며 맞히기 방지)
+  select count(*) into recent from public.login_failures
+   where member_id = mid and created_at > now() - interval '15 minutes';
+  if recent >= 5 then
+    return jsonb_build_object('ok', false, 'error', 'locked');
+  end if;
+
+  if extensions.crypt(coalesce(p_password, ''), hash) <> hash then
+    insert into public.login_failures (member_id) values (mid);
+    return jsonb_build_object('ok', false, 'error', 'wrong_login');
+  end if;
+
+  delete from public.login_failures where member_id = mid;
+  update public.members set user_id = uid where id = mid;
+  return jsonb_build_object('ok', true, 'family_id', fid);
+end $$;
+
+revoke execute on function public.set_my_password(text), public.has_password(), public.login_member(text, text, text)
+  from public, anon;
+grant execute on function public.set_my_password(text), public.has_password(), public.login_member(text, text, text)
+  to authenticated;

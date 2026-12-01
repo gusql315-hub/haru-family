@@ -27,7 +27,9 @@ insert into auth.users values
   ('bbbbbbbb-0000-4000-8000-000000000002', 'b@example.com'),
   ('cccccccc-0000-4000-8000-000000000003', 'c@example.com'),
   ('dddddddd-0000-4000-8000-000000000004', 'd@example.com'),
-  ('eeeeeeee-0000-4000-8000-000000000005', 'e@example.com');
+  ('eeeeeeee-0000-4000-8000-000000000005', 'e@example.com'),
+  ('ffffffff-0000-4000-8000-000000000006', 'f@example.com'),
+  ('99999999-0000-4000-8000-000000000007', 'g@example.com');
 
 -- ── A: 가족 만들기 ─────────────────────────────────────────
 set role authenticated;
@@ -165,6 +167,44 @@ reset role;
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
 select t.ok(public.my_member_id() is null and (select count(*) from public.messages) = 0, 'C(예전 기기): 더 이상 가족 기록에 접근 불가');
+reset role;
+
+-- ── 이름 + 비밀번호로 다른 기기에서 들어오기 ──────────────
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
+select t.ok(not public.has_password(), 'A: 처음에는 비밀번호 없음');
+select t.fails($$select public.set_my_password('12')$$, 'A: 너무 짧은 비밀번호 거부');
+select public.set_my_password('엄마1234');
+select t.ok(public.has_password(), 'A: 비밀번호 설정');
+select t.fails($$select * from public.member_passwords$$, 'A: 저장된 비밀번호 직접 읽기 불가');
+reset role;
+select t.ok((select pw_hash from public.member_passwords where member_id = :'mem_a') like '$2%' , '비밀번호는 bcrypt 해시로만 저장');
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'ffffffff-0000-4000-8000-000000000006', false);
+select t.ok((public.login_member(:'code1b', '딸', 'abcd')->>'error') = 'no_password', 'F: 비밀번호 없는 구성원은 로그인 불가');
+select t.ok((public.login_member(:'code1b', '없는사람', 'abcd')->>'error') = 'wrong_login', 'F: 없는 이름 거부');
+select t.ok((public.login_member('ZZZZZZZZ', '엄마', '엄마1234')->>'error') = 'invalid_code', 'F: 틀린 초대 코드 거부');
+select public.login_member(:'code1b', '엄마', 'wrong' || n::text) from generate_series(1, 4) n \g /dev/null
+select t.ok((public.login_member(:'code1b', ' 엄마 ', 'nope')->>'error') = 'wrong_login', 'F: 틀린 비밀번호 거부');
+select t.ok((public.login_member(:'code1b', '엄마', '엄마1234')->>'error') = 'locked', 'F: 5번 틀리면 맞는 비밀번호도 잠시 잠김');
+select t.ok(public.my_member_id() is null, 'F: 로그인 실패 후 가족 구성원 아님');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
+select t.ok(public.my_member_id() = :'mem_a'::uuid, 'A: 다른 기기의 시도에도 엄마 자리는 그대로');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
+select public.set_my_password('abcd');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', '99999999-0000-4000-8000-000000000007', false);
+select t.ok((public.login_member(lower(:'code1b'), '딸', 'abcd')->>'ok')::boolean, 'G: 초대 코드 + 이름 + 비밀번호로 딸 자리에 로그인');
+select t.ok(public.my_member_id() = :'mem_c'::uuid and (select count(*) from public.messages where member_id = :'mem_c') = 1, 'G: 딸의 예전 기록이 내 기록으로 보임');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
+select t.ok(public.my_member_id() is null, 'E(예전 기기): 새 기기에서 로그인하면 자리를 잃음');
 reset role;
 
 -- ── anon(로그인 전) 접근 차단 ──────────────────────────────

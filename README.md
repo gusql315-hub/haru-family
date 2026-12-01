@@ -11,6 +11,7 @@
 - 앱 주소: **https://gusql315-hub.github.io/haru-family/**
 - 데이터베이스: Supabase 프로젝트 `haru-family` (서울, `nfjdwvilpaplxjujsicg`), `supabase/schema.sql` 적용 완료
 - `main` 브랜치에 올리면 GitHub Actions가 자동으로 다시 배포합니다.
+- **가입·로그인 없음**: 처음 열면 이름(과 색상)만 정합니다. 기기마다 Supabase 익명 계정이 자동으로 만들어지고, 가족은 초대 링크로 들어옵니다. Supabase에서 **Allow anonymous sign-ins**가 켜져 있어야 합니다(켜 둠).
 
 > ⚠️ Supabase 프로젝트를 연결하기 전에는 로그인·기록·공유가 동작하지 않습니다. 앱을 열면 "데이터베이스가 연결되지 않았어요" 안내가 나옵니다. 아래 1~2단계를 먼저 해 주세요.
 
@@ -35,18 +36,10 @@ tests/                  SQL 권한 테스트, 화면 흐름 테스트
 
 1. https://supabase.com 에서 새 프로젝트를 만듭니다. 리전은 가까운 곳(예: Seoul)을 고르세요.
 2. **SQL Editor** → New query → `supabase/schema.sql` 전체를 붙여 넣고 **Run**. 새 프로젝트에서 한 번만 실행합니다.
-3. **Authentication → Sign In / Providers → Email**
-   - Email 로그인 켜기
-   - **Confirm email** 켜기를 권장합니다(가입 시 인증 메일 발송).
-   - 최소 비밀번호 길이 8 이상
-4. **Authentication → URL Configuration**
-   - **Site URL**: 배포 주소 (예: `https://haru.example.com/`)
-   - **Redirect URLs**: 배포 주소와 로컬 주소를 모두 추가
-     `https://haru.example.com/**`, `http://localhost:5173/**`
-     (인증 메일·비밀번호 재설정 링크가 이 주소로 돌아옵니다)
-5. **실제 사용 전 SMTP 설정 (권장)**: Supabase 기본 메일 발송은 테스트용이라 보낼 수 있는 양이 매우 적습니다. **Authentication → Emails → SMTP Settings**에 사용하는 메일 서비스를 연결하세요.
-6. **Realtime 확인**: `schema.sql`이 기록 테이블을 `supabase_realtime` publication에 추가합니다. **Database → Publications → supabase_realtime**에 `checks, workouts, verses, habits, members, families`가 있는지 확인하세요.
-7. **Project Settings → API Keys**에서 다음 두 값을 복사합니다.
+3. **Authentication → Sign In / Providers → Allow anonymous sign-ins** 를 켭니다. 앱은 가입 화면 없이 기기마다 익명 계정을 만들어 씁니다. (이메일 로그인·메일 발송 설정은 필요 없습니다.)
+4. (선택) 낯선 사람이 익명 계정을 대량으로 만드는 것이 걱정되면 **Authentication → Attack Protection**에서 CAPTCHA를 켤 수 있습니다. 이 경우 앱에 CAPTCHA 위젯을 추가해야 합니다.
+5. **Realtime 확인**: `schema.sql`이 기록 테이블을 `supabase_realtime` publication에 추가합니다. **Database → Publications → supabase_realtime**에 `checks, workouts, verses, habits, members, families`가 있는지 확인하세요.
+6. **Project Settings → API Keys**에서 다음 두 값을 복사합니다.
    - Project URL → `SUPABASE_URL`
    - Publishable key(`sb_publishable_…`) 또는 예전 프로젝트의 anon key → `SUPABASE_PUBLISHABLE_KEY`
 
@@ -76,9 +69,6 @@ npm run dev               # http://localhost:5173
    - `.github/workflows/pages.yml` 파일도 꼭 올라가야 합니다. 점(.)으로 시작하는 폴더는 탐색기나 Finder에서 숨겨져 업로드에서 빠지기 쉽습니다. 빠졌다면 GitHub 웹에서 **Add file → Create new file**을 누르고 이름에 `.github/workflows/pages.yml`을 적은 뒤 내용을 붙여 넣으세요.
 3. 저장소 **Settings → Pages → Source**를 **GitHub Actions**로 바꿉니다.
 4. **Actions** 탭에서 배포가 끝나면 주소가 나옵니다. 예: `https://아이디.github.io/haru-family/`
-5. Supabase **Authentication → URL Configuration**에 그 주소를 넣습니다.
-   - Site URL: `https://아이디.github.io/haru-family/`
-   - Redirect URLs: `https://아이디.github.io/haru-family/**`
 
 ## 3-B. 다른 정적 호스팅
 
@@ -91,7 +81,6 @@ Netlify, Vercel, Cloudflare Pages 등 HTTPS 정적 호스팅이면 됩니다.
 | 환경 변수 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` |
 
 배포 뒤 할 일:
-- Supabase의 **Site URL / Redirect URLs**에 실제 배포 주소를 넣었는지 확인
 - 앱 파일을 고쳐 다시 배포할 때는 `public/sw.js`의 `VERSION`(예: `haru-v2`)을 올리면 설치된 앱도 새 캐시로 바뀝니다.
 - 바꾸고 싶다면 `index.html`의 importmap에서 supabase-js 버전을 정확한 버전(예: `@2.x.y`)으로 고정할 수 있습니다.
 
@@ -101,9 +90,9 @@ Netlify, Vercel, Cloudflare Pages 등 HTTPS 정적 호스팅이면 됩니다.
 
 ## 4. 사용 흐름
 
-1. 첫 사람이 가입 → **새로 만들기**로 가족 공간 생성(관리자) → 이름·색상 선택
-2. **가족** 탭의 초대 코드(8자리) 또는 초대 링크를 가족에게 보냄
-3. 가족은 링크를 열고 가입 → 코드가 자동 입력된 화면에서 이름·색상 고르고 **참여하기**
+1. 첫 사람이 앱을 열고 **새 가족 만들기**에서 이름·색상만 정하고 **시작하기** (가족 이름은 기본값 '우리 가족', 나중에 변경 가능)
+2. **가족** 탭의 초대 링크(또는 8자리 코드)를 가족에게 보냄
+3. 가족은 링크를 열면 코드가 자동으로 채워진 화면에서 이름·색상만 고르고 **참여하기**
 4. **오늘** 탭: 체크(성경 읽기·추가 항목), 운동 기록(종류·메모 필수/선택, 시간·횟수 선택), 날짜 이동으로 지난 기록도 입력
 5. **달력** 탭: 월간 기록, 구성원·항목 필터, 날짜를 누르면 상세
 
@@ -124,11 +113,11 @@ date,book,chapter,verse_start,verse_end,text,translation,source
 
 ## 6. 보안과 개인정보
 
-- **비밀번호**: Supabase Auth가 해시하여 저장합니다. 앱 코드는 비밀번호를 저장하거나 로그로 남기지 않습니다.
+- **가입 없음(익명 계정)**: 비밀번호·이메일을 받지 않습니다. 기기마다 Supabase 익명 계정이 만들어지고, 그 열쇠(세션)는 해당 브라우저에만 저장됩니다. 가족 공간에 들어가려면 초대 코드가 필요합니다.
 - **가족 간 격리(RLS)**: 모든 테이블에 RLS가 켜져 있으며 사용자는 자기 가족 데이터만 읽을 수 있습니다. 로그인 전(anon)에는 어떤 데이터도 읽을 수 없습니다.
 - **기록 권한**: 체크·운동 기록은 본인 것만 추가·수정·삭제할 수 있습니다. 항목과 말씀은 가족 누구나 관리할 수 있고, 기본 항목(성경 읽기·운동)은 이름만 바꿀 수 있습니다.
 - **가족 공간 가입**: 가족 만들기·참여·나가기는 DB 함수(RPC)로만 할 수 있어 `members` 테이블에 직접 행을 넣을 수 없습니다. 초대 코드는 8자리(32자 문자 집합)이고, 틀린 시도는 사용자당 10분에 10회로 제한됩니다. 관리자는 코드를 새로 만들어 이전 코드를 무효화할 수 있습니다.
-- **저장하는 개인정보**: 이메일(Supabase Auth), 가족에게 보이는 이름, 색상, 기록 내용. 다른 구성원의 이메일은 화면에 보이지 않습니다.
+- **저장하는 개인정보**: 가족에게 보이는 이름, 색상, 기록 내용뿐입니다. 이메일은 받지 않습니다.
 - **나가기/내보내기**: 구성원이 나가거나 내보내지면 그 사람의 기록은 삭제됩니다. 마지막 구성원이 나가면 가족 공간 전체가 삭제됩니다.
 
 ## 7. 테스트
@@ -143,9 +132,10 @@ npm run test:ui    # Playwright + Chrome으로 화면 흐름 검증 (PLAYWRIGHT_
 
 ## 8. 현재 한계
 
-- 계정 하나는 가족 공간 하나에만 속할 수 있습니다.
+- 기기(브라우저) 하나는 가족 공간 하나에만 속할 수 있습니다.
+- **가입이 없으므로 기기가 나를 기억합니다.** 브라우저 데이터를 지우거나, 휴대폰을 바꾸거나, 같은 휴대폰이라도 다른 브라우저(또는 홈 화면 앱과 브라우저가 저장소를 따로 쓰는 iPhone)로 열면 새 사람으로 인식됩니다. 이때는 초대 링크로 다시 참여하고, 예전 기록은 예전 이름으로 남습니다.
 - **오프라인에서 기록은 저장되지 않습니다.** 앱 화면은 열리지만 저장 버튼이 꺼지고 안내가 표시됩니다(나중에 보내는 대기열은 없음).
-- **계정 삭제**는 앱 안에서 할 수 없습니다. 필요하면 Supabase 대시보드 **Authentication → Users**에서 삭제하세요(가족 기록도 함께 삭제됨). 앱에서 하려면 service_role 키를 쓰는 Edge Function이 추가로 필요합니다.
+- 사용하지 않는 익명 계정은 Supabase 대시보드 **Authentication → Users**에서 지울 수 있습니다(그 사람의 가족 기록도 함께 삭제됨).
 - 알림(푸시)은 없습니다.
 - Supabase 무료 플랜 프로젝트는 일정 기간 사용이 없으면 일시 중지될 수 있습니다. 대시보드에서 다시 켤 수 있습니다.
 - 날짜는 각 기기의 현지 시간 기준입니다.

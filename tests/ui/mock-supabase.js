@@ -102,6 +102,16 @@ export function createClient() {
   return {
     auth: {
       onAuthStateChange(cb) { listeners.add(cb); setTimeout(() => cb('INITIAL_SESSION', db.session)); return { data: { subscription: { unsubscribe: () => listeners.delete(cb) } } }; },
+      async signInAnonymously() {
+        await delay();
+        if (window.__MOCK_NO_ANON__) return err('Anonymous sign-ins are disabled', 'anonymous_provider_disabled');
+        const user = { id: uuid(), is_anonymous: true };
+        db.users.push(user);
+        db.session = { user };
+        persist();
+        setTimeout(() => emit('SIGNED_IN'));
+        return { data: { user, session: db.session }, error: null };
+      },
       async signUp({ email }) {
         await delay();
         if (db.users.some((u) => u.email === email)) return err('User already registered');

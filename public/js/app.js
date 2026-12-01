@@ -1,16 +1,13 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import * as api from './api.js';
 import * as D from './dates.js';
-import { BOOKS, findBook, formatRef } from './bible-books.js';
 import { COLORS, colorName } from './colors.js';
-import { parseCSV, validateVerseRows, CSV_HEADER } from './csv.js';
 import {
   h, clear, toast, saving, saveStatusEl, closeAllSheets, friendlyError, openSheet, confirmSheet, field, busy,
 } from './ui.js';
 
 const configured = Boolean(SUPABASE_URL && SUPABASE_KEY);
 const INVITE_KEY = 'haru.pendingInvite';
-const VERSE_PREF_KEY = 'haru.versePrefs';
 const FILTER_KEY = 'haru.calendarFilter';
 
 const state = {
@@ -21,7 +18,7 @@ const state = {
   family: null,
   members: [],
   habits: [],
-  data: { checks: [], workouts: [], verses: [] },
+  data: { checks: [], workouts: [], messages: [] },
   loadedMonth: null,
   monthLoading: null,
   monthError: null,
@@ -138,7 +135,7 @@ async function startAnonymous() {
 function resetFamily() {
   if (state.channel) { api.client().removeChannel(state.channel); state.channel = null; }
   Object.assign(state, {
-    me: null, family: null, members: [], habits: [], data: { checks: [], workouts: [], verses: [] },
+    me: null, family: null, members: [], habits: [], data: { checks: [], workouts: [], messages: [] },
     loadedMonth: null, monthLoading: null, monthError: null, realtime: 'off',
   });
 }
@@ -225,7 +222,7 @@ function subscribe() {
   const fid = state.family.id;
   const ch = sb.channel(`family-${fid}`);
   const baseTables = new Set(['habits', 'members', 'families']);
-  for (const table of ['checks', 'workouts', 'verses', 'habits', 'members']) {
+  for (const table of ['checks', 'workouts', 'messages', 'habits', 'members']) {
     for (const event of ['INSERT', 'UPDATE']) {
       ch.on('postgres_changes', { event, schema: 'public', table, filter: `family_id=eq.${fid}` }, () => refreshSoon(baseTables.has(table)));
     }
@@ -493,13 +490,12 @@ function todayView() {
   const gate = monthGate(D.monthOf(day));
   if (gate) return h('div', null, head, gate);
 
-  const verse = state.data.verses.find((v) => v.day === day);
   const checkHabits = state.habits.filter((x) => x.kind !== 'exercise');
   const ex = exerciseHabit();
 
   return h('div', null,
     head,
-    verseSection(verse, day),
+    messageSection(day, isFuture),
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '기록'),
       isFuture ? h('p', { class: 'hint' }, '아직 오지 않은 날은 기록할 수 없어요.') : null,
@@ -511,32 +507,91 @@ function todayView() {
   );
 }
 
-function verseSection(verse, day) {
-  if (!verse) {
-    return h('section', { class: 'section' },
-      h('h2', { class: 'section-title' }, '오늘의 말씀'),
-      h('div', { class: 'verse empty-verse' },
-        h('p', null, '이 날짜에 등록된 말씀이 없어요.'),
-        h('p', { class: 'hint' }, '가족 누구나 구절을 등록할 수 있어요. 번역본과 출처를 함께 적어 주세요.'),
-        h('button', { class: 'btn secondary', type: 'button', disabled: !state.online, onclick: () => verseSheet(null, day) }, '말씀 등록'),
-      ),
-    );
-  }
-  const by = memberById(verse.created_by);
+function messageSection(day, isFuture) {
+  const list = state.data.messages.filter((x) => x.day === day).sort((x, y) => (x.created_at < y.created_at ? -1 : 1));
   return h('section', { class: 'section' },
     h('div', { class: 'section-head' },
-      h('h2', { class: 'section-title' }, '오늘의 말씀'),
-      h('button', { class: 'text-btn', type: 'button', disabled: !state.online, onclick: () => verseSheet(verse, day) }, '수정'),
+      h('h2', { class: 'section-title' }, '가족에게 한마디'),
+      !isFuture ? h('button', { class: 'text-btn', type: 'button', disabled: !state.online, onclick: () => messageSheet(null, day) }, '남기기') : null,
     ),
-    h('figure', { class: 'verse' },
-      h('blockquote', null, verse.body),
-      h('figcaption', null,
-        h('span', { class: 'verse-ref' }, formatRef(verse)),
-        h('span', { class: 'verse-meta' }, `${verse.translation} · 출처: ${verse.source}`),
-        by ? h('span', { class: 'verse-meta' }, `${by.display_name} 등록`) : null,
-      ),
+    h('div', { class: 'group msg-group' },
+      list.length
+        ? h('ul', { class: 'entries' }, list.map((x) => messageItem(x)))
+        : h('div', { class: 'msg-empty' },
+          h('p', null, isFuture ? '아직 오지 않은 날이에요.' : '아직 남긴 말이 없어요. 오늘 가족에게 하고 싶은 말을 남겨 보세요.'),
+          !isFuture ? h('button', { class: 'btn secondary', type: 'button', disabled: !state.online, onclick: () => messageSheet(null, day) }, '한마디 남기기') : null,
+        ),
     ),
   );
+}
+
+const timeOf = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+
+function messageItem(x, { editable = true } = {}) {
+  const m = memberById(x.member_id);
+  const mine = x.member_id === state.me.id;
+  const content = [
+    h('span', { class: 'entry-bar', style: { '--c': m?.color || '#999' }, 'aria-hidden': 'true' }),
+    h('div', { class: 'entry-text' },
+      h('div', { class: 'entry-title' }, h('strong', null, m?.display_name || '(나간 구성원)'), h('span', { class: 'entry-meta' }, ` · ${timeOf(x.created_at)}`)),
+      h('p', { class: 'msg-body' }, x.body),
+    ),
+  ];
+  if (mine && editable) {
+    return h('li', null, h('button', { class: 'entry mine', type: 'button', disabled: !state.online, onclick: () => messageSheet(x, x.day), 'aria-label': '내 한마디 수정' }, content, h('span', { class: 'chev', 'aria-hidden': 'true' }, '›')));
+  }
+  return h('li', null, h('div', { class: 'entry' }, content));
+}
+
+function messageSheet(existing, day) {
+  const MAX = 300;
+  const body = h('textarea', { rows: '4', maxlength: String(MAX), placeholder: '예: 오늘 저녁은 다 같이 먹어요!' });
+  body.value = existing?.body || '';
+  const count = h('p', { class: 'hint counter', 'aria-live': 'polite' }, `${body.value.length}/${MAX}`);
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  body.addEventListener('input', () => { count.textContent = `${body.value.length}/${MAX}`; err.textContent = ''; });
+  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, existing ? '저장' : '남기기');
+  const form = h('form', {
+    class: 'stack',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      const text = body.value.trim();
+      if (!text) { err.textContent = '남길 말을 적어 주세요.'; body.focus(); return; }
+      busy(btn, true, '저장 중…');
+      try {
+        const row = existing ? { body: text } : { family_id: state.family.id, member_id: state.me.id, day, body: text };
+        const saved = await saving(() => api.saveMessage(row, existing?.id), { success: existing ? '저장했어요.' : '가족에게 남겼어요.' });
+        state.data.messages = state.data.messages.filter((x) => x.id !== saved.id);
+        if (D.monthOf(saved.day) === state.loadedMonth) state.data.messages.push(saved);
+        sheet.close();
+        render();
+      } catch (ex) {
+        err.textContent = friendlyError(ex);
+        busy(btn, false);
+      }
+    },
+  },
+  h('p', { class: 'hint' }, `${D.fmtShort(day)}에 남기는 말이에요. 가족 모두에게 보이고, 고치거나 지우는 건 나만 할 수 있어요.`),
+  field('한마디', body),
+  count,
+  err,
+  btn,
+  existing ? h('button', {
+    class: 'btn danger-text wide', type: 'button',
+    onclick: async () => {
+      const ok = await confirmSheet({ title: '한마디 삭제', message: '이 한마디를 삭제할까요?', confirm: '삭제', danger: true });
+      if (!ok) return;
+      try {
+        await saving(() => api.deleteMessage(existing.id), { success: '삭제했어요.' });
+        state.data.messages = state.data.messages.filter((x) => x.id !== existing.id);
+        sheet.close();
+        render();
+      } catch { /* 토스트 */ }
+    },
+  }, '이 한마디 삭제') : null,
+  );
+  const sheet = openSheet(existing ? '한마디 수정' : '가족에게 한마디', form);
 }
 
 function whoChips(doneIds) {
@@ -715,84 +770,6 @@ function workoutSheet(existing, day) {
   const sheet = openSheet(existing ? '운동 기록 수정' : '운동 기록', form);
 }
 
-function verseSheet(existing, day) {
-  const prefs = (() => { try { return JSON.parse(storage.get(VERSE_PREF_KEY) || '{}'); } catch { return {}; } })();
-  const date = h('input', { type: 'date', value: existing?.day || day, required: true });
-  const book = h('input', { type: 'text', list: 'book-list', value: existing?.book || '', placeholder: '예: 시편', autocomplete: 'off' });
-  const books = h('datalist', { id: 'book-list' }, BOOKS.map((b) => h('option', { value: b.name })));
-  const chapter = h('input', { type: 'number', inputmode: 'numeric', min: '1', value: existing?.chapter ?? '' });
-  const vs = h('input', { type: 'number', inputmode: 'numeric', min: '1', value: existing?.verse_start ?? '' });
-  const ve = h('input', { type: 'number', inputmode: 'numeric', min: '1', value: existing?.verse_end ?? '', placeholder: '선택' });
-  const body = h('textarea', { rows: '5', maxlength: '2000' });
-  body.value = existing?.body || '';
-  const translation = h('input', { type: 'text', maxlength: '60', value: existing?.translation || prefs.translation || '', placeholder: '예: 개역한글' });
-  const source = h('input', { type: 'text', maxlength: '200', value: existing?.source || prefs.source || '', placeholder: '예: 대한성서공회, 사용 허가 범위' });
-  const err = h('p', { class: 'form-error', role: 'alert' });
-  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '저장');
-
-  const form = h('form', {
-    class: 'stack',
-    onsubmit: async (e) => {
-      e.preventDefault();
-      err.textContent = '';
-      const b = findBook(book.value);
-      const row = {
-        day: date.value,
-        book: b?.name,
-        chapter: Number(chapter.value),
-        verse_start: Number(vs.value),
-        verse_end: ve.value === '' ? null : Number(ve.value),
-        body: body.value.trim(),
-        translation: translation.value.trim(),
-        source: source.value.trim(),
-      };
-      if (!D.isISODate(row.day)) { err.textContent = '날짜를 확인해 주세요.'; return; }
-      if (!b) { err.textContent = '목록에 있는 성경 책 이름을 골라 주세요.'; return; }
-      if (!Number.isInteger(row.chapter) || row.chapter < 1 || row.chapter > b.chapters) { err.textContent = `${b.name}은 1~${b.chapters}장까지 있어요.`; return; }
-      if (!Number.isInteger(row.verse_start) || row.verse_start < 1 || row.verse_start > 176) { err.textContent = '시작 절을 확인해 주세요.'; return; }
-      if (row.verse_end !== null && (!Number.isInteger(row.verse_end) || row.verse_end < row.verse_start)) { err.textContent = '끝 절은 시작 절보다 크거나 같아야 해요.'; return; }
-      if (!row.body) { err.textContent = '본문을 적어 주세요.'; return; }
-      if (!row.translation || !row.source) { err.textContent = '번역본과 출처를 모두 적어 주세요.'; return; }
-      busy(btn, true, '저장 중…');
-      try {
-        const saved = await saving(() => api.saveVerse(existing ? row : { ...row, family_id: state.family.id }, existing?.id), { success: '말씀을 저장했어요.' });
-        storage.set(VERSE_PREF_KEY, JSON.stringify({ translation: row.translation, source: row.source }));
-        state.data.verses = state.data.verses.filter((v) => v.id !== saved.id);
-        if (D.monthOf(saved.day) === state.loadedMonth) state.data.verses.push(saved);
-        sheet.close();
-        render();
-      } catch (ex) {
-        err.textContent = ex?.code === '23505' ? '그 날짜에는 이미 등록된 말씀이 있어요.' : friendlyError(ex);
-        busy(btn, false);
-      }
-    },
-  },
-  h('p', { class: 'hint' }, '저작권이 있는 번역본은 사용 허가를 받은 경우에만 등록해 주세요. 날짜마다 한 구절을 등록할 수 있어요.'),
-  field('날짜', date),
-  field('성경', book), books,
-  h('div', { class: 'three-col' }, field('장', chapter), field('시작 절', vs), field('끝 절', ve)),
-  field('본문', body),
-  field('번역본', translation),
-  field('출처', source),
-  err,
-  btn,
-  existing ? h('button', {
-    class: 'btn danger-text wide', type: 'button',
-    onclick: async () => {
-      const ok = await confirmSheet({ title: '말씀 삭제', message: `${D.fmtShort(existing.day)}의 말씀(${formatRef(existing)})을 삭제할까요?`, confirm: '삭제', danger: true });
-      if (!ok) return;
-      try {
-        await saving(() => api.deleteVerse(existing.id), { success: '삭제했어요.' });
-        state.data.verses = state.data.verses.filter((v) => v.id !== existing.id);
-        sheet.close();
-        render();
-      } catch { /* 토스트 */ }
-    },
-  }, '이 말씀 삭제') : null,
-  );
-  const sheet = openSheet(existing ? '말씀 수정' : '말씀 등록', form);
-}
-
 // ── 달력 ──────────────────────────────────────────────
 function marksForDay(day) {
   const memberFilter = new Set(state.filter.members.filter((id) => memberById(id)));
@@ -867,13 +844,13 @@ function calendarView() {
     const day = `${ym}-${D.pad(d)}`;
     const marks = marksForDay(day);
     total += marks.length;
-    const hasVerse = state.data.verses.some((v) => v.day === day);
+    const msgCount = state.data.messages.filter((x) => x.day === day).length;
     const shown = marks.slice(0, 8);
     const dow = (startDow + d - 1) % 7;
     cells.push(h('button', {
-      class: `cal-cell ${day === today ? 'today' : ''} ${day > today ? 'future' : ''} ${dow === 0 ? 'sun' : ''}`,
+      class: `cal-cell ${msgCount ? 'has-msg' : ''} ${day === today ? 'today' : ''} ${day > today ? 'future' : ''} ${dow === 0 ? 'sun' : ''}`,
       type: 'button',
-      'aria-label': `${D.fmtShort(day)}, 기록 ${marks.length}개${hasVerse ? ', 말씀 있음' : ''}`,
+      'aria-label': `${D.fmtShort(day)}, 기록 ${marks.length}개${msgCount ? `, 한마디 ${msgCount}개` : ''}`,
       onclick: () => dayDetailSheet(day),
     },
     h('span', { class: 'cal-num' }, d),
@@ -888,6 +865,7 @@ function calendarView() {
     h('span', null, swatchShape('bible'), '성경 읽기'),
     h('span', null, swatchShape('exercise'), '운동'),
     state.habits.some((x) => x.kind === 'check') ? h('span', null, swatchShape('check'), '그 밖의 항목') : null,
+    h('span', null, h('span', { class: 'msg-dot-legend', 'aria-hidden': 'true' }), '한마디 있음'),
     h('span', { class: 'legend-note' }, '색은 구성원을 나타내요.'),
   );
 
@@ -904,13 +882,11 @@ function calendarView() {
 }
 
 function dayDetailSheet(day) {
-  const verse = state.data.verses.find((v) => v.day === day);
+  const msgs = state.data.messages.filter((x) => x.day === day).sort((x, y) => (x.created_at < y.created_at ? -1 : 1));
   const body = h('div', { class: 'detail' },
-    verse
-      ? h('figure', { class: 'verse compact' },
-        h('blockquote', null, verse.body),
-        h('figcaption', null, h('span', { class: 'verse-ref' }, formatRef(verse)), h('span', { class: 'verse-meta' }, `${verse.translation} · 출처: ${verse.source}`)))
-      : h('p', { class: 'hint' }, '등록된 말씀이 없어요.'),
+    h('section', { class: 'detail-block' },
+      h('h3', null, '가족에게 한마디'),
+      msgs.length ? h('ul', { class: 'entries' }, msgs.map((x) => messageItem(x, { editable: false }))) : h('p', { class: 'hint' }, '남긴 말 없음')),
     state.habits.map((habit) => {
       if (habit.kind === 'exercise') {
         const list = state.data.workouts.filter((w) => w.day === day);
@@ -1009,15 +985,6 @@ function familyView() {
         row('항목 추가', null, () => habitSheet(null), { needsOnline: true }),
       ),
       h('p', { class: 'hint pad' }, '물 마시기, 독서, 감사 일기처럼 가족이 함께 체크할 항목을 더할 수 있어요.'),
-    ),
-
-    h('section', { class: 'section' },
-      h('h2', { class: 'section-title' }, '성경 구절'),
-      h('div', { class: 'group' },
-        row('오늘 말씀 등록·수정', null, () => verseSheet(state.loadedMonth === D.monthOf(D.todayISO()) ? state.data.verses.find((v) => v.day === D.todayISO()) || null : null, D.todayISO()), { needsOnline: true }),
-        row('CSV로 여러 날 가져오기', null, csvSheet, { needsOnline: true }),
-      ),
-      h('p', { class: 'hint pad' }, '앱에는 성경 본문이 들어 있지 않아요. 사용 허가를 받았거나 저작권이 만료된 번역본의 구절을 등록해 주세요.'),
     ),
 
     !isStandalone() ? h('section', { class: 'section' },
@@ -1176,59 +1143,6 @@ async function leaveFlow() {
     render();
     toast('가족 공간에서 나왔어요.');
   } catch { /* 토스트 */ }
-}
-
-function csvSheet() {
-  const sample = `${CSV_HEADER.join(',')}\n2026-12-02,시편,23,1,2,"(허가받은 본문)",번역본 이름,출처와 허가 범위`;
-  const area = h('textarea', { rows: '6', placeholder: sample, spellcheck: 'false', class: 'mono' });
-  const file = h('input', { type: 'file', accept: '.csv,text/csv' });
-  const report = h('div', { class: 'csv-report', 'aria-live': 'polite' });
-  const btn = h('button', { class: 'btn primary wide', type: 'button', disabled: true }, '가져오기');
-  let valid = [];
-
-  const analyze = () => {
-    const { rows, errors } = validateVerseRows(parseCSV(area.value));
-    valid = rows;
-    clear(report).append(
-      h('p', null, `가져올 수 있는 구절 ${rows.length}개`),
-      errors.length ? h('ul', { class: 'error-list' }, errors.slice(0, 8).map((e) => h('li', null, e)), errors.length > 8 ? h('li', null, `외 ${errors.length - 8}건`) : null) : null,
-    );
-    btn.disabled = !rows.length;
-  };
-  area.addEventListener('input', analyze);
-  file.addEventListener('change', async () => {
-    const f = file.files?.[0];
-    if (!f) return;
-    if (f.size > 2_000_000) { toast('2MB 이하 파일만 가져올 수 있어요.', 'error'); return; }
-    area.value = await f.text();
-    analyze();
-  });
-  btn.addEventListener('click', async () => {
-    busy(btn, true, '가져오는 중…');
-    try {
-      const existing = await api.verseDaysIn(state.family.id, valid.map((r) => r.day));
-      const toInsert = valid.filter((r) => !existing.has(r.day)).map((r) => ({ ...r, family_id: state.family.id }));
-      for (let i = 0; i < toInsert.length; i += 200) {
-        await saving(() => api.insertVerses(toInsert.slice(i, i + 200)));
-      }
-      const skipped = valid.length - toInsert.length;
-      toast(`${toInsert.length}개를 가져왔어요.${skipped ? ` 이미 말씀이 있는 ${skipped}개 날짜는 건너뛰었어요.` : ''}`);
-      sheet.close();
-      refreshSoon();
-    } catch (ex) {
-      clear(report).append(h('p', { class: 'form-error' }, friendlyError(ex)));
-      busy(btn, false);
-    }
-  });
-
-  const sheet = openSheet('CSV로 말씀 가져오기', h('div', { class: 'stack' },
-    h('p', { class: 'hint' }, '첫 줄은 아래 머리글이어야 해요. verse_end는 비워 둘 수 있어요. 이미 말씀이 있는 날짜는 건너뜁니다.'),
-    h('pre', { class: 'code-sample' }, CSV_HEADER.join(',')),
-    field('CSV 파일', file),
-    field('또는 붙여넣기', area),
-    report,
-    btn,
-  ));
 }
 
 // ── 서비스 워커 ───────────────────────────────────────

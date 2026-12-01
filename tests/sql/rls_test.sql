@@ -36,6 +36,7 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
 select public.create_family('우리집', '엄마', '#E85A8A') as fam1 \gset
 select t.ok((select count(*) from public.habits) = 2, 'A: 기본 항목 2개(성경 읽기, 운동) 생성');
+select t.ok((select icon from public.habits where kind = 'bible') = 'bible' and (select icon from public.habits where kind = 'exercise') = 'dumbbell', 'A: 기본 항목에 성경책·덤벨 아이콘');
 select t.fails($$select public.create_family('두번째', '엄마', '#E85A8A')$$, 'A: 두 번째 가족 생성 불가');
 select invite_code as code1 from public.families \gset
 select id as bible1 from public.habits where kind = 'bible' \gset
@@ -48,7 +49,12 @@ insert into public.verses (family_id, day, book, chapter, verse_start, body, tra
 select t.ok((select created_by from public.verses) = :'mem_a'::uuid, 'A: 구절 등록자 자동 기록');
 insert into public.messages (family_id, member_id, day, body) values (:'fam1', :'mem_a', '2026-12-01', '오늘도 힘내요');
 select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', '   ')$$, :'fam1', :'mem_a'), 'A: 빈 한마디 거부');
-insert into public.habits (family_id, name, kind) values (:'fam1', '물 마시기', 'check');
+insert into public.habits (family_id, name, kind, icon) values (:'fam1', '물 마시기', 'check', 'water');
+select t.ok((select icon from public.habits where name = '물 마시기') = 'water', 'A: 새 항목에 아이콘 지정');
+select t.fails(format($$insert into public.habits (family_id, name, kind, icon) values (%L, '이상한 항목', 'check', 'rocket')$$, :'fam1'), 'A: 목록에 없는 아이콘 거부');
+update public.habits set icon = 'book' where kind = 'bible';
+select t.ok((select icon from public.habits where kind = 'bible') = 'book', 'A: 기본 항목 아이콘 바꾸기 가능');
+update public.habits set icon = 'bible' where kind = 'bible';
 select t.fails(format($$insert into public.habits (family_id, name, kind) values (%L, '운동2', 'exercise')$$, :'fam1'), 'A: 기본 종류 항목 추가 불가');
 select t.fails(format($$insert into public.checks (family_id, habit_id, member_id, day) values (%L, (select id from public.habits where kind='exercise'), %L, '2026-12-01')$$, :'fam1', :'mem_a'), 'A: 운동 항목에는 체크 대신 운동 기록 사용');
 reset role;

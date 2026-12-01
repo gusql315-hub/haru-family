@@ -93,7 +93,11 @@ function seedFamily() {
     ],
     checks,
     workouts,
-    verses: [{ id: 'v1', family_id: f, day: seoulToday, book: '시편', chapter: 23, verse_start: 1, verse_end: 2, body: '(테스트 데이터입니다. 실제 성경 본문이 아닙니다.)', translation: '테스트 번역본', source: '테스트 입력', created_by: m.sis, created_at: t }],
+    messages: [
+      { id: 'msg1', family_id: f, member_id: m.dad, day: seoulToday, body: '오늘 저녁은 다 같이 먹어요!', created_at: `${seoulToday}T09:10:00Z`, updated_at: t },
+      { id: 'msg2', family_id: f, member_id: m.sis, day: seoulToday, body: '좋아요 😊', created_at: `${seoulToday}T09:30:00Z`, updated_at: t },
+      { id: 'msg3', family_id: f, member_id: m.mom, day: `${prevYM}-05`, body: '다들 수고했어요', created_at: `${prevYM}-05T12:00:00Z`, updated_at: t },
+    ],
   };
 }
 
@@ -140,8 +144,9 @@ try {
     await page.getByText('보라').click();
     await shot(page, '02b-start-create');
     await page.getByRole('button', { name: '시작하기' }).click();
-    await page.getByRole('heading', { name: '오늘의 말씀' }).waitFor();
-    ok(await page.getByText('이 날짜에 등록된 말씀이 없어요').isVisible(), '오늘: 말씀 없음 상태');
+    await page.getByRole('heading', { name: '가족에게 한마디' }).waitFor();
+    ok(await page.getByText('아직 남긴 말이 없어요').isVisible(), '오늘: 한마디 없음 상태');
+    ok(await page.getByText('말씀').count() === 0, '오늘: 말씀 영역 없음');
     ok(await page.getByText('아직 운동 기록이 없어요').isVisible(), '오늘: 운동 기록 없음 상태');
 
     const check = page.getByRole('button', { name: '성경 읽기 완료로 표시' });
@@ -213,11 +218,14 @@ try {
     const tag = mobile ? 'm' : 'd';
     const { ctx, page, errors } = await newPage({ mobile, seed: seedFamily() });
     await page.goto(`${BASE}#/today`);
-    await page.getByRole('heading', { name: '오늘의 말씀' }).waitFor();
+    await page.getByRole('heading', { name: '가족에게 한마디' }).waitFor();
     ok(await page.getByText('저녁 먹고 아파트 앞에서').isVisible(), `[${tag}] 오늘: 동생의 운동 기록이 보임`);
+    ok(await page.getByText('오늘 저녁은 다 같이 먹어요!').isVisible() && await page.getByText('좋아요 😊').isVisible(), `[${tag}] 오늘: 가족의 한마디가 보임`);
+    ok(await page.getByRole('button', { name: '내 한마디 수정' }).count() === 0, `[${tag}] 다른 사람 한마디는 수정 버튼 없음`);
     await shot(page, `10-${tag}-today-family`);
     await page.goto(`${BASE}#/calendar?m=${prevYM}`);
     await page.locator('.cal-grid .mark').first().waitFor();
+    ok(await page.locator('.cal-cell.has-msg').count() === 1, `[${tag}] 달력: 한마디 있는 날 표시`);
     const marks = await page.locator('.cal-grid .mark').count();
     ok(marks > 30, `[${tag}] 달력: 표시 ${marks}개`);
     await shot(page, `11-${tag}-calendar`);
@@ -241,26 +249,41 @@ try {
     await ctx.close();
   }
 
-  // 4) 말씀 등록 검증
+  // 4) 가족에게 한마디: 남기기·수정·삭제
   {
     const seed = seedFamily();
-    seed.verses = [];
-    const { ctx, page } = await newPage({ seed });
+    seed.messages = [];
+    const { ctx, page, errors } = await newPage({ seed });
     await page.goto(`${BASE}#/today`);
-    await page.getByRole('button', { name: '말씀 등록' }).click();
-    await page.getByRole('combobox', { name: '성경' }).fill('시편');
-    await page.getByLabel('장').fill('151');
-    await page.getByLabel('시작 절').fill('1');
-    await page.getByLabel('본문').fill('(테스트)');
-    await page.getByLabel('번역본').fill('테스트');
-    await page.getByLabel('출처').fill('테스트');
+    await page.getByRole('button', { name: '한마디 남기기' }).click();
+    await page.locator('.sheet-backdrop.open').waitFor();
+    await page.waitForTimeout(350);
+    await page.getByRole('dialog').getByRole('button', { name: '남기기' }).click();
+    ok(await page.getByText('남길 말을 적어 주세요').isVisible(), '한마디: 빈 내용 거부');
+    await page.getByRole('textbox', { name: '한마디' }).fill('다들 오늘도 힘내요\n사랑해요');
+    ok(await page.getByText('15/300').isVisible(), '한마디: 글자 수 표시');
+    await shot(page, '20-message-sheet');
+    await page.getByRole('dialog').getByRole('button', { name: '남기기' }).click();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+    ok(await page.getByText('사랑해요').isVisible(), '한마디: 남긴 뒤 바로 보임');
+    await shot(page, '21-message-today');
+    await page.getByRole('button', { name: '내 한마디 수정' }).click();
+    await page.locator('.sheet-backdrop.open').waitFor();
+    await page.waitForTimeout(350);
+    await page.getByRole('textbox', { name: '한마디' }).fill('다들 오늘도 힘내요!');
     await page.getByRole('button', { name: '저장' }).click();
-    ok(await page.getByText('시편은 1~150장까지').isVisible(), '말씀: 없는 장 거부');
-    await page.getByLabel('장').fill('23');
-    await shot(page, '20-verse-form');
-    await page.getByRole('button', { name: '저장' }).click();
-    await page.getByText('시편 23:1').waitFor();
-    ok(true, '말씀: 등록 후 번역본·출처·장절 표시');
+    await page.getByText('다들 오늘도 힘내요!').waitFor();
+    ok(true, '한마디: 수정');
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+    await page.reload();
+    await page.getByText('다들 오늘도 힘내요!').waitFor();
+    ok(true, '한마디: 새로고침 후 유지');
+    await page.getByRole('button', { name: '내 한마디 수정' }).click();
+    await page.getByRole('button', { name: '이 한마디 삭제' }).click();
+    await page.getByRole('dialog', { name: '한마디 삭제' }).getByRole('button', { name: '삭제' }).click();
+    await page.getByText('아직 남긴 말이 없어요').waitFor();
+    ok(true, '한마디: 삭제');
+    ok(!errors.length, `한마디: 콘솔 오류 없음 ${errors.join(' | ')}`);
     await ctx.close();
   }
 
@@ -270,8 +293,8 @@ try {
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v2')).keys()).length);
-    ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v3')).keys()).length);
+    ok(cached >= 14, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');
     await ctx.close();

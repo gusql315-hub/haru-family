@@ -87,9 +87,9 @@ function seedFamily() {
       { id: m.dad, family_id: f, user_id: u.dad, display_name: '아빠', color: '#2F74E0', role: 'member', created_at: '2026-01-03T00:00:00Z' },
     ],
     habits: [
-      { id: h.bible, family_id: f, name: '성경 읽기', kind: 'bible', sort_order: 1, created_at: t },
-      { id: h.ex, family_id: f, name: '운동', kind: 'exercise', sort_order: 2, created_at: t },
-      { id: h.water, family_id: f, name: '물 마시기', kind: 'check', sort_order: 11, created_at: t },
+      { id: h.bible, family_id: f, name: '성경 읽기', kind: 'bible', sort_order: 1, icon: 'bible', created_at: t },
+      { id: h.ex, family_id: f, name: '운동', kind: 'exercise', sort_order: 2, icon: 'dumbbell', created_at: t },
+      { id: h.water, family_id: f, name: '물 마시기', kind: 'check', sort_order: 11, icon: 'water', created_at: t },
     ],
     checks,
     workouts,
@@ -185,10 +185,17 @@ try {
 
     await page.getByRole('link', { name: '가족' }).click();
     await page.getByRole('button', { name: '항목 추가' }).click();
+    await page.locator('.sheet-backdrop.open').waitFor();
+    await page.waitForTimeout(350);
     await page.getByLabel('이름').fill('감사 일기');
+    ok(await page.getByRole('radio', { name: '일기' }).isChecked(), '항목: 이름에 맞는 아이콘(일기) 자동 추천');
+    await page.getByText('감사·기도').click();
+    ok(await page.getByRole('radio', { name: '감사·기도' }).isChecked(), '항목: 아이콘 직접 고르기');
+    await shot(page, '04a-habit-icon');
     await page.getByRole('button', { name: '추가', exact: true }).click();
     await page.getByText('감사 일기').waitFor();
     ok(true, '항목: 감사 일기 추가');
+    ok(await page.locator('.row', { hasText: '감사 일기' }).locator('svg.habit-icon path').getAttribute('d') === await page.evaluate(async () => (await import('./js/icons.js')).ICONS.heart.d), '항목: 고른 아이콘이 항목 화면에 표시');
     await shot(page, '04-family-new');
     await page.getByRole('link', { name: '오늘' }).click();
     await page.getByRole('button', { name: '감사 일기 완료로 표시' }).waitFor();
@@ -229,18 +236,34 @@ try {
     ok(await page.getByRole('button', { name: '내 한마디 수정' }).count() === 0, `[${tag}] 다른 사람 한마디는 수정 버튼 없음`);
     await shot(page, `10-${tag}-today-family`);
     await page.goto(`${BASE}#/calendar?m=${prevYM}`);
-    await page.locator('.cal-grid .mark').first().waitFor();
+    await page.locator('.cal-grid .cal-icon').first().waitFor();
     ok(await page.locator('.cal-cell.has-msg').count() === 1, `[${tag}] 달력: 한마디 있는 날 표시`);
-    const marks = await page.locator('.cal-grid .mark').count();
-    ok(marks > 30, `[${tag}] 달력: 표시 ${marks}개`);
+    const marks = await page.locator('.cal-grid .cal-icon').count();
+    ok(marks > 30, `[${tag}] 달력: 아이콘 ${marks}개`);
+    const colorsUsed = await page.locator('.cal-grid .cal-icon').evaluateAll((els) => [...new Set(els.map((e) => e.style.color))].length);
+    ok(colorsUsed === 3, `[${tag}] 달력: 구성원 색 ${colorsUsed}가지로 구분`);
+    const overflow = await page.locator('.cal-grid button.cal-cell').evaluateAll((cells) => cells.filter((c) => {
+      const r = c.getBoundingClientRect();
+      const icons = [...c.querySelectorAll('.cal-icon, .mark-more')].map((i) => i.getBoundingClientRect());
+      const outside = icons.some((b) => b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.bottom > r.bottom + 0.5);
+      const overlap = icons.some((a, i) => icons.some((b, j) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5));
+      return outside || overlap;
+    }).length);
+    ok(overflow === 0, `[${tag}] 달력: 아이콘이 칸 밖으로 나가거나 겹치지 않음 (${overflow})`);
+    for (const label of ['성경 읽기', '운동', '물 마시기', '한마디 있음', '엄마', '동생', '아빠']) {
+      ok(await page.locator('.legend').getByText(label, { exact: true }).isVisible(), `[${tag}] 범례: ${label}`);
+    }
+    const aria = await page.locator('.cal-grid button.cal-cell').nth(4).getAttribute('aria-label');
+    ok(/성경 읽기|운동|물 마시기/.test(aria), `[${tag}] 달력: 날짜 칸이 누가 무엇을 했는지 읽어 줌 (${aria})`);
     await shot(page, `11-${tag}-calendar`);
     await page.getByRole('button', { name: '동생', exact: true }).click();
     await page.getByRole('button', { name: '운동', exact: true }).click();
-    const filtered = await page.locator('.cal-grid .mark').count();
+    const filtered = await page.locator('.cal-grid .cal-icon').count();
     ok(filtered > 0 && filtered < marks, `[${tag}] 필터: 동생+운동 ${filtered}개`);
     await shot(page, `12-${tag}-calendar-filtered`);
-    await page.locator('.cal-grid button.cal-cell').nth(4).click();
+    await page.locator('.cal-grid button.cal-cell').nth(4).locator('.cal-icon').first().click();
     await page.getByRole('button', { name: '이 날짜 기록하기' }).waitFor();
+    ok(await page.getByRole('dialog').locator('h3 svg.habit-icon').count() >= 3, `[${tag}] 아이콘 누르면 그날 활동 상세`);
     await shot(page, `13-${tag}-day-detail`);
     await page.getByRole('button', { name: '이 날짜 기록하기' }).click();
     await page.getByText('오늘로 돌아가기').waitFor();
@@ -374,8 +397,8 @@ try {
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v5')).keys()).length);
-    ok(cached >= 14, `PWA: 앱 파일 ${cached}개 캐시`);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v6')).keys()).length);
+    ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');
     await ctx.close();

@@ -19,3 +19,7 @@ alter default privileges in schema public grant all on sequences to anon, authen
 alter default privileges in schema public grant execute on functions to anon, authenticated;
 
 create publication supabase_realtime;
+
+-- Supabase는 pgcrypto를 extensions 스키마에 설치해 둡니다.
+create schema extensions;
+create extension pgcrypto with schema extensions;

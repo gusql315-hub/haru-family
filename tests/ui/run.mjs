@@ -128,12 +128,15 @@ try {
     const { ctx, page, errors } = await newPage();
     await page.goto(`${BASE}#/join?code=ab12cd34`);
     await page.getByRole('button', { name: '참여하기' }).waitFor();
-    ok(await page.getByText('이메일').count() === 0 && await page.getByText('비밀번호').count() === 0, '가입·로그인 화면 없이 바로 시작');
+    ok(await page.getByText('이메일').count() === 0 && await page.getByLabel('비밀번호').count() === 1, '이메일 없이 이름과 비밀번호로 시작');
     ok(await page.getByLabel('초대 코드').inputValue() === 'AB12CD34', '초대 링크: 코드 자동 입력');
     await shot(page, '01-start-join');
     await page.getByRole('button', { name: '참여하기' }).click();
     ok(await page.getByText('가족이 부를 내 이름').isVisible(), '시작: 이름 필수');
     await page.getByLabel('내 이름').fill('지민');
+    await page.getByRole('button', { name: '참여하기' }).click();
+    ok(await page.getByText('비밀번호를 4자 이상').isVisible(), '시작: 비밀번호 필수');
+    await page.getByLabel('비밀번호').fill('1234');
     await page.getByRole('button', { name: '참여하기' }).click();
     await page.getByText('초대 코드가 맞지 않아요').waitFor();
     ok(true, '시작: 틀린 초대 코드 안내');
@@ -141,12 +144,14 @@ try {
     await page.getByRole('tab', { name: '새 가족 만들기' }).click();
     ok(await page.getByLabel('가족 이름').inputValue() === '우리 가족', '새 가족: 가족 이름 기본값');
     await page.getByLabel('내 이름').fill('지민');
+    await page.getByLabel('비밀번호').fill('1234');
     await page.getByText('보라').click();
     await shot(page, '02b-start-create');
     await page.getByRole('button', { name: '시작하기' }).click();
     await page.getByRole('heading', { name: '가족에게 한마디' }).waitFor();
     ok(await page.getByText('아직 남긴 말이 없어요').isVisible(), '오늘: 한마디 없음 상태');
     ok(await page.getByText('말씀').count() === 0, '오늘: 말씀 영역 없음');
+    ok(await page.locator('.pw-reminder').count() === 0, '오늘: 가입 때 비밀번호를 정했으면 안내 없음');
     ok(await page.getByText('아직 운동 기록이 없어요').isVisible(), '오늘: 운동 기록 없음 상태');
 
     const check = page.getByRole('button', { name: '성경 읽기 완료로 표시' });
@@ -287,10 +292,14 @@ try {
     await ctx.close();
   }
 
-  // 6) 같은 이름 막기 + 복구 코드로 새 휴대폰에서 돌아가기
+  // 6) 같은 이름 막기 + 비밀번호로 새 휴대폰에서 들어오기
   {
     const seed = seedFamily();
     const { ctx, page, errors } = await newPage({ seed });
+    // 비밀번호가 없는 기존 구성원에게 안내
+    await page.goto(`${BASE}#/today`);
+    await page.locator('.pw-reminder').waitFor();
+    ok(true, '비밀번호 없음: 오늘 화면에 안내');
     // 내 이름을 가족 중 다른 사람 이름으로 바꾸기 불가
     await page.goto(`${BASE}#/family`);
     await page.getByRole('button', { name: /엄마/ }).first().click();
@@ -302,18 +311,21 @@ try {
     await page.getByRole('button', { name: '닫기' }).click();
     await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
 
-    // 복구 코드 만들기
-    ok(await page.getByRole('button', { name: /복구 코드.*아직 없음/ }).isVisible(), '복구 코드: 처음엔 없음 표시');
-    await page.getByRole('button', { name: /복구 코드/ }).click();
-    await page.getByRole('button', { name: '복구 코드 만들기' }).click();
-    const codeEl = page.locator('.recovery-code');
-    await codeEl.waitFor();
-    const recovery = (await codeEl.textContent()).trim();
-    ok(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(recovery), `복구 코드: 12자리 표시 (${recovery})`);
-    await shot(page, '30-recovery-code');
-    await page.getByRole('button', { name: '적어 뒀어요' }).click();
+    // 비밀번호 정하기
+    ok(await page.getByRole('button', { name: /비밀번호.*아직 없음/ }).isVisible(), '비밀번호: 처음엔 없음 표시');
+    await page.getByRole('button', { name: /비밀번호/ }).click();
+    await page.locator('.sheet-backdrop.open').waitFor();
+    await page.waitForTimeout(350);
+    await page.getByLabel('새 비밀번호').fill('12');
+    await page.getByRole('button', { name: '저장' }).click();
+    ok(await page.getByText('비밀번호를 4자 이상').isVisible(), '비밀번호: 너무 짧으면 거부');
+    await page.getByLabel('새 비밀번호').fill('엄마1234');
+    await page.getByRole('button', { name: '보기' }).click();
+    ok(await page.getByLabel('새 비밀번호').getAttribute('type') === 'text', '비밀번호: 보기 버튼');
+    await shot(page, '30-password-sheet');
+    await page.getByRole('button', { name: '저장' }).click();
     await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
-    ok(await page.getByRole('button', { name: /복구 코드.*만들어 둠/ }).isVisible(), '복구 코드: 만들어 둠 표시');
+    ok(await page.getByRole('button', { name: /비밀번호.*설정됨/ }).isVisible(), '비밀번호: 설정됨 표시');
 
     // 새 휴대폰: 이 기기의 열쇠(세션)가 바뀐 상황을 흉내
     await page.evaluate(() => {
@@ -327,23 +339,32 @@ try {
     await page.reload();
     await page.getByRole('button', { name: '참여하기' }).waitFor();
     await page.getByLabel('내 이름').fill('엄마');
+    await page.getByLabel('비밀번호').fill('9999');
     await page.getByRole('button', { name: '참여하기' }).click();
     await page.getByText("이 가족에 이미 '엄마'").waitFor();
-    ok(true, '새 기기: 같은 이름으로 참여 막고 복구 코드 안내');
+    ok(true, '새 기기: 같은 이름으로 참여 막고 로그인 안내');
     await shot(page, '31-name-taken');
-    await page.getByRole('button', { name: '휴대폰을 바꿨나요? 복구 코드로 돌아가기' }).click();
-    await page.getByLabel('복구 코드').fill('ABCD-EFGH-JKLM');
-    await page.getByRole('button', { name: '돌아가기' }).click();
-    await page.getByText('복구 코드가 맞지 않아요').waitFor();
-    ok(true, '복구: 틀린 코드 거부');
-    await page.getByLabel('복구 코드').fill(recovery.toLowerCase());
-    await shot(page, '32-restore');
-    await page.getByRole('button', { name: '돌아가기' }).click();
+    await page.getByRole('button', { name: '이미 가족이에요? 로그인' }).click();
+    ok(await page.getByLabel('초대 코드').inputValue() === 'K7PM3XQA', '로그인: 초대 코드 자동 입력');
+    await page.getByLabel('내 이름').fill('엄마');
+    await page.getByLabel('비밀번호').fill('틀린비번');
+    await page.getByRole('button', { name: '들어가기' }).click();
+    await page.getByText('이름이나 비밀번호가 맞지 않아요').waitFor();
+    ok(true, '로그인: 틀린 비밀번호 거부');
+    await page.getByLabel('내 이름').fill('아빠');
+    await page.getByLabel('비밀번호').fill('1234');
+    await page.getByRole('button', { name: '들어가기' }).click();
+    await page.getByText("'아빠'님은 아직 비밀번호를 정하지 않았어요").waitFor();
+    ok(true, '로그인: 비밀번호 없는 사람 안내');
+    await page.getByLabel('내 이름').fill('엄마');
+    await page.getByLabel('비밀번호').fill('엄마1234');
+    await shot(page, '32-login');
+    await page.getByRole('button', { name: '들어가기' }).click();
     await page.getByRole('heading', { name: '가족에게 한마디' }).waitFor();
-    ok(await page.getByText('우리집').first().isVisible(), '복구: 예전 가족 공간으로 돌아옴');
+    ok(await page.getByText('우리집').first().isVisible(), '로그인: 예전 가족 공간으로 돌아옴');
     await page.goto(`${BASE}#/family`);
-    ok(await page.getByRole('button', { name: /엄마.*나/ }).isVisible(), '복구: 예전 이름(엄마)으로 인식');
-    ok(!errors.length, `복구: 콘솔 오류 없음 ${errors.join(' | ')}`);
+    ok(await page.getByRole('button', { name: /엄마.*나/ }).isVisible(), '로그인: 예전 이름(엄마)으로 인식');
+    ok(!errors.length, `로그인: 콘솔 오류 없음 ${errors.join(' | ')}`);
     await ctx.close();
   }
 
@@ -353,7 +374,7 @@ try {
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v4')).keys()).length);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v5')).keys()).length);
     ok(cached >= 14, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');

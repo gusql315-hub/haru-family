@@ -18,6 +18,7 @@ const state = {
   family: null,
   members: [],
   habits: [],
+  recoveryAt: null,        // 내 복구 코드를 만든 시각
   data: { checks: [], workouts: [], messages: [] },
   loadedMonth: null,
   monthLoading: null,
@@ -135,7 +136,7 @@ async function startAnonymous() {
 function resetFamily() {
   if (state.channel) { api.client().removeChannel(state.channel); state.channel = null; }
   Object.assign(state, {
-    me: null, family: null, members: [], habits: [], data: { checks: [], workouts: [], messages: [] },
+    me: null, family: null, members: [], habits: [], recoveryAt: null, data: { checks: [], workouts: [], messages: [] },
     loadedMonth: null, monthLoading: null, monthError: null, realtime: 'off',
   });
 }
@@ -343,14 +344,67 @@ function colorPicker(selected, onChange, takenBy = {}) {
   );
 }
 
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 function onboardingView() {
   const pending = storage.get(INVITE_KEY);
-  let mode = pending ? 'join' : 'create';
+  let mode = pending ? 'join' : 'create';   // create | join | restore
   let color = COLORS[0].hex;
   const wrap = h('main', { class: 'center-page' });
 
+  const head = (lead) => h('div', { class: 'auth-head' },
+    h('div', { class: 'app-mark', 'aria-hidden': 'true' }),
+    h('h1', { class: 'title' }, '하루함께'),
+    h('p', { class: 'lead' }, lead),
+  );
+
+  const drawRestore = () => {
+    const err = h('p', { class: 'form-error', role: 'alert' });
+    const code = h('input', { type: 'text', maxlength: '16', placeholder: 'XXXX-XXXX-XXXX', autocapitalize: 'characters', autocomplete: 'off', class: 'code-input' });
+    const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '돌아가기');
+    const form = h('form', {
+      class: 'stack',
+      onsubmit: async (e) => {
+        e.preventDefault();
+        err.textContent = '';
+        const cd = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (cd.length !== 12) { err.textContent = '복구 코드 12자리를 확인해 주세요.'; return; }
+        busy(btn, true, '확인 중…');
+        try {
+          const res = await api.restoreMember(cd);
+          if (!res.ok) {
+            err.textContent = {
+              invalid_code: '복구 코드가 맞지 않아요. 가장 최근에 만든 코드인지 확인해 주세요.',
+              too_many_attempts: '시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.',
+              already_in_family: '이 기기는 이미 가족 공간에 참여하고 있어요.',
+            }[res.error] || '돌아가지 못했어요.';
+            busy(btn, false);
+            return;
+          }
+          storage.del(INVITE_KEY);
+          await afterLogin();
+          toast(`${state.me?.display_name || ''}님, 다시 오신 걸 환영해요. 예전 기록을 그대로 쓸 수 있어요.`);
+        } catch (ex) {
+          err.textContent = friendlyError(ex);
+          busy(btn, false);
+        }
+      },
+    },
+    field('복구 코드', code, '예전 기기의 가족 탭 → 복구 코드에서 만들어 둔 12자리 코드예요.'),
+    err,
+    btn,
+    );
+    wrap.append(
+      head('복구 코드를 넣으면 예전 이름과 기록으로 돌아가요.'),
+      offlineBanner(),
+      form,
+      h('button', { class: 'text-btn center', type: 'button', onclick: () => { mode = pending ? 'join' : 'create'; draw(); } }, '처음 화면으로'),
+    );
+  };
+
   const draw = () => {
     clear(wrap);
+    if (mode === 'restore') { drawRestore(); return; }
     const err = h('p', { class: 'form-error', role: 'alert' });
     const myName = h('input', { type: 'text', maxlength: '20', placeholder: '예: 엄마, 지민', autocomplete: 'nickname' });
     const famName = h('input', { type: 'text', maxlength: '40', placeholder: '예: 우리집', value: '우리 가족' });
@@ -378,6 +432,7 @@ function onboardingView() {
                 invalid_code: '초대 코드가 맞지 않아요. 가족에게 받은 코드를 다시 확인해 주세요.',
                 too_many_attempts: '시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.',
                 already_in_family: '이미 가족 공간에 참여하고 있어요.',
+                name_taken: `이 가족에 이미 '${nm}'이(가) 있어요. 예전에 쓰던 본인이라면 아래 '복구 코드로 돌아가기'를 눌러 주세요. 아니라면 다른 이름을 적어 주세요.`,
               }[res.error] || '참여하지 못했어요.';
               busy(btn, false);
               return;
@@ -392,7 +447,7 @@ function onboardingView() {
         }
       },
     },
-    field('내 이름', myName, '가족에게 보이는 이름이에요.'),
+    field('내 이름', myName, '가족에게 보이는 이름이에요. 한 가족 안에서 같은 이름은 한 명만 쓸 수 있어요.'),
     mode === 'create' ? field('가족 이름', famName, '나중에 가족 탭에서 바꿀 수 있어요.') : field('초대 코드', code, '가족에게 받은 링크로 들어오면 자동으로 채워져요.'),
     h('div', { class: 'field' }, h('span', { class: 'label' }, '내 색상'), colorPicker(color, (c) => { color = c; })),
     err,
@@ -400,17 +455,14 @@ function onboardingView() {
     );
 
     wrap.append(
-      h('div', { class: 'auth-head' },
-        h('div', { class: 'app-mark', 'aria-hidden': 'true' }),
-        h('h1', { class: 'title' }, '하루함께'),
-        h('p', { class: 'lead' }, mode === 'join' ? '이름만 적으면 가족 공간에 들어가요.' : '이름을 정하고 시작해요.'),
-      ),
+      head(mode === 'join' ? '이름만 적으면 가족 공간에 들어가요.' : '이름을 정하고 시작해요.'),
       h('div', { class: 'segmented', role: 'tablist' },
         h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'create'), onclick: () => { mode = 'create'; draw(); } }, '새 가족 만들기'),
         h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'join'), onclick: () => { mode = 'join'; draw(); } }, '초대받았어요'),
       ),
       offlineBanner(),
       form,
+      h('button', { class: 'text-btn center', type: 'button', onclick: () => { mode = 'restore'; draw(); } }, '휴대폰을 바꿨나요? 복구 코드로 돌아가기'),
     );
   };
   draw();
@@ -1000,10 +1052,13 @@ function familyView() {
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '설정'),
       h('div', { class: 'group' },
+        row('복구 코드', state.recoveryAt ? '만들어 둠' : '아직 없음', recoverySheet, { needsOnline: true }),
         owner ? row('가족 이름 바꾸기', null, familyNameSheet, { needsOnline: true }) : null,
         row('가족 공간 나가기', null, leaveFlow, { danger: true, needsOnline: true }),
       ),
-      h('p', { class: 'hint pad' }, '가입 없이 이 기기가 나를 기억해요. 브라우저 데이터를 지우거나 휴대폰을 바꾸면 초대 코드로 다시 참여해야 하고, 그 전 기록은 예전 이름으로 남아요.'),
+      h('p', { class: 'hint pad' }, state.recoveryAt
+        ? '가입 없이 이 기기가 나를 기억해요. 휴대폰을 바꾸면 새 기기에서 복구 코드를 넣어 예전 이름과 기록으로 돌아갈 수 있어요.'
+        : '가입 없이 이 기기가 나를 기억해요. 휴대폰을 바꾸거나 브라우저 데이터를 지우면 내 기록으로 돌아올 수 없으니, 복구 코드를 만들어 두세요.'),
     ),
   );
 }
@@ -1015,6 +1070,45 @@ async function copyText(text, msg) {
   } catch {
     toast(`복사하지 못했어요. 직접 적어 주세요: ${text}`, 'error');
   }
+}
+
+function recoverySheet() {
+  const body = h('div', { class: 'stack' });
+  const sheet = openSheet('복구 코드', body);
+  const showCode = (code) => {
+    clear(body);
+    body.append(
+      h('p', { class: 'sheet-text' }, '새 휴대폰에서 이 코드를 넣으면 지금 이름과 기록으로 돌아갈 수 있어요.'),
+      h('p', { class: 'invite-code recovery-code', 'aria-label': `복구 코드 ${code.replace(/-/g, '').split('').join(' ')}` }, code),
+      h('button', { class: 'btn secondary wide', type: 'button', onclick: () => copyText(code, '복구 코드를 복사했어요.') }, '복사'),
+      h('p', { class: 'note warn' }, '이 창을 닫으면 코드를 다시 볼 수 없어요. 사진을 찍거나 메모장에 적어 두세요.'),
+      h('p', { class: 'hint' }, '이 코드를 아는 사람은 내 자리로 들어올 수 있어요. 가족 단톡방에 올리지 말고 나만 보관하세요.'),
+      h('button', { class: 'btn primary wide', type: 'button', onclick: () => sheet.close() }, '적어 뒀어요'),
+    );
+  };
+  const make = async (btn) => {
+    busy(btn, true, '만드는 중…');
+    try {
+      const code = await saving(() => api.createRecoveryCode());
+      state.recoveryAt = new Date().toISOString();
+      showCode(code);
+      render();
+    } catch { busy(btn, false); }
+  };
+  const btn = h('button', { class: 'btn primary wide', type: 'button' }, state.recoveryAt ? '새 복구 코드 만들기' : '복구 코드 만들기');
+  btn.addEventListener('click', async () => {
+    if (state.recoveryAt) {
+      const ok = await confirmSheet({ title: '새 복구 코드', message: '새로 만들면 예전 복구 코드는 더 이상 쓸 수 없어요.', confirm: '새로 만들기' });
+      if (!ok) return;
+    }
+    make(btn);
+  });
+  body.append(
+    h('p', { class: 'sheet-text' }, state.recoveryAt
+      ? `${D.fmtShort(D.toISO(new Date(state.recoveryAt)))}에 복구 코드를 만들었어요. 안전을 위해 코드는 만들 때 한 번만 보여 줘요. 잃어버렸다면 새로 만드세요.`
+      : '휴대폰을 바꾸거나 브라우저 데이터를 지워도 지금 이름과 기록으로 돌아올 수 있도록 12자리 복구 코드를 만들어 두세요. 비밀번호처럼 나만 보관하는 코드예요.'),
+    btn,
+  );
 }
 
 function profileSheet() {
@@ -1029,6 +1123,7 @@ function profileSheet() {
     onsubmit: async (e) => {
       e.preventDefault();
       if (!name.value.trim()) { err.textContent = '이름을 적어 주세요.'; return; }
+      if (state.members.some((m) => m.id !== state.me.id && sameName(m.display_name, name.value))) { err.textContent = '가족 중에 같은 이름이 있어요. 다른 이름을 적어 주세요.'; return; }
       busy(btn, true, '저장 중…');
       try {
         const saved = await saving(() => api.updateMe(state.me.id, { display_name: name.value.trim(), color }), { success: '저장했어요.' });
@@ -1036,7 +1131,7 @@ function profileSheet() {
         state.members = state.members.map((m) => (m.id === saved.id ? saved : m));
         sheet.close();
         render();
-      } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
+      } catch (ex) { err.textContent = ex?.code === '23505' ? '가족 중에 같은 이름이 있어요. 다른 이름을 적어 주세요.' : friendlyError(ex); busy(btn, false); }
     },
   },
   field('내 이름', name),

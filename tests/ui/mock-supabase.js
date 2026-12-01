@@ -8,7 +8,7 @@ function load() {
   const seed = window.__MOCK_SEED__;
   const saved = localStorage.getItem(LS);
   if (saved) return JSON.parse(saved);
-  const empty = { users: [], session: null, families: [], members: [], habits: [], checks: [], workouts: [], verses: [] };
+  const empty = { users: [], session: null, families: [], members: [], habits: [], checks: [], workouts: [], messages: [] };
   return seed ? { ...empty, ...seed } : empty;
 }
 const db = load();
@@ -49,10 +49,8 @@ class Query {
     if (this.op === 'insert') {
       const list = (Array.isArray(this.payload) ? this.payload : [this.payload]).map((p) => ({
         id: uuid(), created_at: now(), updated_at: now(), note: null, ...p,
-        ...(this.table === 'verses' ? { created_by: me.id } : {}),
       }));
       if (this.table === 'checks' && list.some((n) => rows.some((r) => r.habit_id === n.habit_id && r.member_id === n.member_id && r.day === n.day))) return err('duplicate', '23505');
-      if (this.table === 'verses' && list.some((n) => rows.some((r) => r.family_id === n.family_id && r.day === n.day))) return err('duplicate', '23505');
       rows.push(...list);
       persist();
       return { data: this.one ? list[0] : list, error: null };

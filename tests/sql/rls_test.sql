@@ -43,6 +43,8 @@ insert into public.workouts (family_id, member_id, day, activity, duration_min) 
 insert into public.verses (family_id, day, book, chapter, verse_start, body, translation, source)
   values (:'fam1', '2026-12-01', '시편', 23, 1, '(테스트용 본문)', '테스트 번역', '테스트 출처');
 select t.ok((select created_by from public.verses) = :'mem_a'::uuid, 'A: 구절 등록자 자동 기록');
+insert into public.messages (family_id, member_id, day, body) values (:'fam1', :'mem_a', '2026-12-01', '오늘도 힘내요');
+select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', '   ')$$, :'fam1', :'mem_a'), 'A: 빈 한마디 거부');
 insert into public.habits (family_id, name, kind) values (:'fam1', '물 마시기', 'check');
 select t.fails(format($$insert into public.habits (family_id, name, kind) values (%L, '운동2', 'exercise')$$, :'fam1'), 'A: 기본 종류 항목 추가 불가');
 select t.fails(format($$insert into public.checks (family_id, habit_id, member_id, day) values (%L, (select id from public.habits where kind='exercise'), %L, '2026-12-01')$$, :'fam1', :'mem_a'), 'A: 운동 항목에는 체크 대신 운동 기록 사용');
@@ -58,6 +60,9 @@ select t.ok((select count(*) from public.checks) = 0, 'B: 가족1 체크 기록 
 select t.ok((select count(*) from public.workouts) = 0, 'B: 가족1 운동 기록 안 보임');
 select t.ok((select count(*) from public.verses) = 0, 'B: 가족1 구절 안 보임');
 select t.ok((select count(*) from public.members) = 1, 'B: 가족1 구성원 안 보임');
+select t.ok((select count(*) from public.messages) = 0, 'B: 가족1 한마디 안 보임');
+select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', 'x')$$, :'fam1', :'mem_a'), 'B: 가족1에 한마디 쓰기 불가');
+update public.messages set body = '해킹' where family_id = :'fam1';
 select t.ok((select count(*) from public.habits) = 2, 'B: 가족1 항목 안 보임');
 select t.fails(format($$insert into public.checks (family_id, habit_id, member_id, day) values (%L, %L, %L, '2026-12-02')$$, :'fam1', :'bible1', :'mem_a'), 'B: 가족1에 기록 쓰기 불가');
 select t.fails(format($$insert into public.verses (family_id, day, book, chapter, verse_start, body, translation, source) values (%L, '2026-12-03', '요', 1, 1, 'x', 'x', 'x')$$, :'fam1'), 'B: 가족1에 구절 쓰기 불가');
@@ -69,6 +74,7 @@ select t.fails($$update public.families set invite_code = 'AAAAAAAA'$$, 'B: 초�
 select t.fails($$update public.members set role = 'owner'$$, 'B: 역할 직접 변경 불가');
 reset role;
 select t.ok((select activity from public.workouts where family_id = :'fam1') = '걷기', '가족1 운동 기록은 B의 수정 시도에도 그대로');
+select t.ok((select body from public.messages where family_id = :'fam1') = '오늘도 힘내요', '가족1 한마디는 B의 수정 시도에도 그대로');
 select t.ok((select count(*) from public.checks where family_id = :'fam1') = 1, '가족1 체크는 B의 삭제 시도에도 그대로');
 select t.ok((select count(*) from public.habits where family_id = :'fam1') = 3, '가족1 항목은 B의 삭제 시도에도 그대로');
 
@@ -87,6 +93,14 @@ update public.workouts set activity = '바꿈' where member_id = :'mem_a';
 delete from public.checks where member_id = :'mem_a';
 select t.ok((select activity from public.workouts where member_id = :'mem_a') = '걷기', 'C: 엄마 운동 기록 수정 불가');
 select t.ok((select count(*) from public.checks where member_id = :'mem_a') = 1, 'C: 엄마 체크 삭제 불가');
+select t.ok((select body from public.messages) = '오늘도 힘내요', 'C: 엄마의 한마디가 보임');
+insert into public.messages (family_id, member_id, day, body) values (:'fam1', :'mem_c', '2026-12-01', '고마워요');
+select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', '가짜')$$, :'fam1', :'mem_a'), 'C: 엄마 이름으로 한마디 불가');
+update public.messages set body = '바꿈' where member_id = :'mem_a';
+delete from public.messages where member_id = :'mem_a';
+select t.ok((select body from public.messages where member_id = :'mem_a') = '오늘도 힘내요', 'C: 엄마 한마디 수정·삭제 불가');
+update public.messages set body = '정말 고마워요' where member_id = :'mem_c';
+select t.ok((select body from public.messages where member_id = :'mem_c') = '정말 고마워요', 'C: 내 한마디 수정');
 update public.members set color = '#22A06B' where id = :'mem_c';
 update public.members set display_name = '바꿈' where id = :'mem_a';
 select t.ok((select color from public.members where id = :'mem_c') = '#22A06B', 'C: 내 색상 변경');
@@ -130,5 +144,6 @@ select t.ok((select count(*) from public.families) = 0, 'A: 나간 뒤 가족1�
 reset role;
 select t.ok((select role from public.members where id = :'mem_c') = 'owner', '관리자가 나가면 딸이 관리자가 됨');
 select t.ok((select count(*) from public.checks where member_id = :'mem_a') = 0, '나간 구성원의 기록 삭제');
+select t.ok((select count(*) from public.messages where member_id = :'mem_a') = 0, '나간 구성원의 한마디 삭제');
 
 select t.ok(true, '모든 SQL 테스트 통과');

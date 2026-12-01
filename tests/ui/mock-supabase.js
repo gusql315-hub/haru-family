@@ -8,7 +8,7 @@ function load() {
   const seed = window.__MOCK_SEED__;
   const saved = localStorage.getItem(LS);
   if (saved) return JSON.parse(saved);
-  const empty = { users: [], session: null, families: [], members: [], habits: [], checks: [], workouts: [], messages: [] };
+  const empty = { users: [], session: null, families: [], members: [], habits: [], checks: [], workouts: [], messages: [], recovery: [] };
   return seed ? { ...empty, ...seed } : empty;
 }
 const db = load();
@@ -88,8 +88,23 @@ const rpcs = {
   join_family({ p_code, p_display_name, p_color }) {
     const f = db.families.find((x) => x.invite_code === p_code);
     if (!f) return { ok: false, error: 'invalid_code' };
+    if (db.members.some((m) => m.family_id === f.id && m.display_name.trim().toLowerCase() === p_display_name.trim().toLowerCase())) return { ok: false, error: 'name_taken' };
     db.members.push({ id: uuid(), family_id: f.id, user_id: uid(), display_name: p_display_name, color: p_color, role: 'member', created_at: now() });
     return { ok: true, family_id: f.id };
+  },
+  recovery_status() { return (db.recovery || []).find((r) => r.member_id === myMember()?.id)?.created_at || null; },
+  create_recovery_code() {
+    const raw = code() + code().slice(0, 4);
+    db.recovery = (db.recovery || []).filter((r) => r.member_id !== myMember().id);
+    db.recovery.push({ member_id: myMember().id, code: raw, created_at: now() });
+    return `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8)}`;
+  },
+  restore_member({ p_code }) {
+    const r = (db.recovery || []).find((x) => x.code === p_code);
+    if (!r) return { ok: false, error: 'invalid_code' };
+    const m = db.members.find((x) => x.id === r.member_id);
+    m.user_id = uid();
+    return { ok: true, family_id: m.family_id };
   },
   regenerate_invite_code() { const f = db.families.find((x) => x.id === myMember().family_id); f.invite_code = code(); return f.invite_code; },
   leave_family() { const m = myMember(); db.members = db.members.filter((x) => x.id !== m.id); return null; },

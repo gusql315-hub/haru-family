@@ -18,7 +18,8 @@ const state = {
   family: null,
   members: [],
   habits: [],
-  recoveryAt: null,        // 내 복구 코드를 만든 시각
+  hasPassword: true,       // 내 비밀번호를 정했는지
+  movedAway: false,        // 다른 기기에서 로그인해 이 기기에서 빠졌는지
   data: { checks: [], workouts: [], messages: [] },
   loadedMonth: null,
   monthLoading: null,
@@ -136,7 +137,7 @@ async function startAnonymous() {
 function resetFamily() {
   if (state.channel) { api.client().removeChannel(state.channel); state.channel = null; }
   Object.assign(state, {
-    me: null, family: null, members: [], habits: [], recoveryAt: null, data: { checks: [], workouts: [], messages: [] },
+    me: null, family: null, members: [], habits: [], hasPassword: true, data: { checks: [], workouts: [], messages: [] },
     loadedMonth: null, monthLoading: null, monthError: null, realtime: 'off',
   });
 }
@@ -157,7 +158,12 @@ async function afterLogin() {
 
 async function loadBase() {
   const base = await api.loadBase(state.session.user.id);
-  if (!base.me) { resetFamily(); return; }
+  if (!base.me) {
+    if (state.me) state.movedAway = true; // 같은 구성원이 다른 기기에서 로그인함
+    resetFamily();
+    return;
+  }
+  state.movedAway = false;
   const familyChanged = state.family?.id !== base.family.id;
   Object.assign(state, base);
   if (familyChanged) {
@@ -345,10 +351,32 @@ function colorPicker(selected, onChange, takenBy = {}) {
 }
 
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+const PW_MIN = 4;
+
+function passwordInput(autocomplete) {
+  const input = h('input', { type: 'password', maxlength: '64', autocomplete, placeholder: `${PW_MIN}자 이상` });
+  const toggle = h('button', {
+    class: 'text-btn pw-toggle', type: 'button', 'aria-pressed': 'false',
+    onclick: () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      toggle.textContent = show ? '숨기기' : '보기';
+      toggle.setAttribute('aria-pressed', String(show));
+    },
+  }, '보기');
+  return { input, wrap: h('div', { class: 'pw-wrap' }, input, toggle) };
+}
+
+function pwField(label, pw, hint) {
+  const f = field(label, pw.input, hint);
+  pw.input.replaceWith(pw.wrap);
+  pw.wrap.prepend(pw.input);
+  return f;
+}
 
 function onboardingView() {
   const pending = storage.get(INVITE_KEY);
-  let mode = pending ? 'join' : 'create';   // create | join | restore
+  let mode = pending ? 'join' : 'create';   // create | join | login
   let color = COLORS[0].hex;
   const wrap = h('main', { class: 'center-page' });
 
@@ -357,56 +385,72 @@ function onboardingView() {
     h('h1', { class: 'title' }, '하루함께'),
     h('p', { class: 'lead' }, lead),
   );
+  const movedNote = () => (state.movedAway
+    ? h('p', { class: 'note warn', role: 'status' }, '다른 휴대폰에서 같은 이름으로 로그인해서 이 기기에서는 로그아웃됐어요. 이 기기에서 다시 쓰려면 이름과 비밀번호로 들어오세요.')
+    : null);
 
-  const drawRestore = () => {
+  const drawLogin = () => {
     const err = h('p', { class: 'form-error', role: 'alert' });
-    const code = h('input', { type: 'text', maxlength: '16', placeholder: 'XXXX-XXXX-XXXX', autocapitalize: 'characters', autocomplete: 'off', class: 'code-input' });
-    const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '돌아가기');
+    const code = h('input', { type: 'text', maxlength: '9', placeholder: '8자리 코드', autocapitalize: 'characters', autocomplete: 'off', value: pending || '', class: 'code-input' });
+    const myName = h('input', { type: 'text', maxlength: '20', autocomplete: 'username', placeholder: '가족 공간에서 쓰는 이름' });
+    const pw = passwordInput('current-password');
+    const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '들어가기');
     const form = h('form', {
       class: 'stack',
       onsubmit: async (e) => {
         e.preventDefault();
         err.textContent = '';
         const cd = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-        if (cd.length !== 12) { err.textContent = '복구 코드 12자리를 확인해 주세요.'; return; }
+        const nm = myName.value.trim();
+        if (cd.length !== 8) { err.textContent = '초대 코드 8자리를 확인해 주세요.'; return; }
+        if (!nm) { err.textContent = '이름을 적어 주세요.'; return; }
+        if (!pw.input.value) { err.textContent = '비밀번호를 적어 주세요.'; return; }
         busy(btn, true, '확인 중…');
         try {
-          const res = await api.restoreMember(cd);
+          const res = await api.loginMember(cd, nm, pw.input.value);
           if (!res.ok) {
             err.textContent = {
-              invalid_code: '복구 코드가 맞지 않아요. 가장 최근에 만든 코드인지 확인해 주세요.',
+              invalid_code: '초대 코드가 맞지 않아요. 가족에게 받은 링크로 들어오면 자동으로 채워져요.',
+              wrong_login: '이름이나 비밀번호가 맞지 않아요.',
+              no_password: `'${nm}'님은 아직 비밀번호를 정하지 않았어요. 원래 쓰던 휴대폰의 가족 탭 → 설정에서 비밀번호를 먼저 정해 주세요.`,
+              locked: '비밀번호를 여러 번 틀려서 15분 동안 잠겼어요. 잠시 뒤에 다시 시도해 주세요.',
               too_many_attempts: '시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.',
               already_in_family: '이 기기는 이미 가족 공간에 참여하고 있어요.',
-            }[res.error] || '돌아가지 못했어요.';
+            }[res.error] || '들어가지 못했어요.';
             busy(btn, false);
             return;
           }
           storage.del(INVITE_KEY);
           await afterLogin();
-          toast(`${state.me?.display_name || ''}님, 다시 오신 걸 환영해요. 예전 기록을 그대로 쓸 수 있어요.`);
+          toast(`${state.me?.display_name || nm}님, 어서 오세요. 예전 기록을 그대로 쓸 수 있어요.`);
         } catch (ex) {
           err.textContent = friendlyError(ex);
           busy(btn, false);
         }
       },
     },
-    field('복구 코드', code, '예전 기기의 가족 탭 → 복구 코드에서 만들어 둔 12자리 코드예요.'),
+    field('초대 코드', code, '가족에게 받은 링크로 들어오면 자동으로 채워져요.'),
+    field('내 이름', myName),
+    pwField('비밀번호', pw),
     err,
     btn,
+    h('p', { class: 'hint' }, '이 휴대폰으로 들어오면, 원래 쓰던 휴대폰은 자동으로 로그아웃돼요.'),
     );
     wrap.append(
-      head('복구 코드를 넣으면 예전 이름과 기록으로 돌아가요.'),
+      head('이미 가족 공간에 있다면 이름과 비밀번호로 들어와요.'),
+      movedNote(),
       offlineBanner(),
       form,
-      h('button', { class: 'text-btn center', type: 'button', onclick: () => { mode = pending ? 'join' : 'create'; draw(); } }, '처음 화면으로'),
+      h('button', { class: 'text-btn center', type: 'button', onclick: () => { mode = pending ? 'join' : 'create'; draw(); } }, '처음 시작하는 거라면 여기를 눌러요'),
     );
   };
 
   const draw = () => {
     clear(wrap);
-    if (mode === 'restore') { drawRestore(); return; }
+    if (mode === 'login') { drawLogin(); return; }
     const err = h('p', { class: 'form-error', role: 'alert' });
-    const myName = h('input', { type: 'text', maxlength: '20', placeholder: '예: 엄마, 지민', autocomplete: 'nickname' });
+    const myName = h('input', { type: 'text', maxlength: '20', placeholder: '예: 엄마, 지민', autocomplete: 'username' });
+    const pw = passwordInput('new-password');
     const famName = h('input', { type: 'text', maxlength: '40', placeholder: '예: 우리집', value: '우리 가족' });
     const code = h('input', { type: 'text', maxlength: '9', placeholder: '8자리 코드', autocapitalize: 'characters', autocomplete: 'off', value: pending || '', class: 'code-input' });
     const btn = h('button', { class: 'btn primary wide', type: 'submit' }, mode === 'create' ? '시작하기' : '참여하기');
@@ -417,7 +461,9 @@ function onboardingView() {
         e.preventDefault();
         err.textContent = '';
         const nm = myName.value.trim();
+        const password = pw.input.value;
         if (!nm) { err.textContent = '가족이 부를 내 이름을 적어 주세요.'; return; }
+        if (password.length < PW_MIN) { err.textContent = `비밀번호를 ${PW_MIN}자 이상 정해 주세요.`; return; }
         if (mode === 'create' && !famName.value.trim()) { err.textContent = '가족 이름을 적어 주세요.'; return; }
         const cd = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
         if (mode === 'join' && cd.length !== 8) { err.textContent = '초대 코드 8자리를 확인해 주세요.'; return; }
@@ -432,12 +478,13 @@ function onboardingView() {
                 invalid_code: '초대 코드가 맞지 않아요. 가족에게 받은 코드를 다시 확인해 주세요.',
                 too_many_attempts: '시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.',
                 already_in_family: '이미 가족 공간에 참여하고 있어요.',
-                name_taken: `이 가족에 이미 '${nm}'이(가) 있어요. 예전에 쓰던 본인이라면 아래 '복구 코드로 돌아가기'를 눌러 주세요. 아니라면 다른 이름을 적어 주세요.`,
+                name_taken: `이 가족에 이미 '${nm}'이(가) 있어요. 본인이라면 아래 '이미 가족이에요? 로그인'을 눌러 주세요. 아니라면 다른 이름을 적어 주세요.`,
               }[res.error] || '참여하지 못했어요.';
               busy(btn, false);
               return;
             }
           }
+          try { await api.setMyPassword(password); } catch (pe) { console.error(pe); } // 실패하면 가족 탭에서 다시 정하도록 안내됨
           storage.del(INVITE_KEY);
           await afterLogin();
           toast(mode === 'create' ? '시작했어요. 가족 탭에서 가족을 초대할 수 있어요.' : '가족 공간에 참여했어요.');
@@ -448,6 +495,7 @@ function onboardingView() {
       },
     },
     field('내 이름', myName, '가족에게 보이는 이름이에요. 한 가족 안에서 같은 이름은 한 명만 쓸 수 있어요.'),
+    pwField('비밀번호', pw, '휴대폰을 바꿨을 때 이름과 함께 넣으면 내 기록으로 돌아와요.'),
     mode === 'create' ? field('가족 이름', famName, '나중에 가족 탭에서 바꿀 수 있어요.') : field('초대 코드', code, '가족에게 받은 링크로 들어오면 자동으로 채워져요.'),
     h('div', { class: 'field' }, h('span', { class: 'label' }, '내 색상'), colorPicker(color, (c) => { color = c; })),
     err,
@@ -455,16 +503,18 @@ function onboardingView() {
     );
 
     wrap.append(
-      head(mode === 'join' ? '이름만 적으면 가족 공간에 들어가요.' : '이름을 정하고 시작해요.'),
+      head(mode === 'join' ? '이름과 비밀번호를 정하면 가족 공간에 들어가요.' : '이름과 비밀번호를 정하고 시작해요.'),
+      movedNote(),
       h('div', { class: 'segmented', role: 'tablist' },
         h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'create'), onclick: () => { mode = 'create'; draw(); } }, '새 가족 만들기'),
         h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'join'), onclick: () => { mode = 'join'; draw(); } }, '초대받았어요'),
       ),
       offlineBanner(),
       form,
-      h('button', { class: 'text-btn center', type: 'button', onclick: () => { mode = 'restore'; draw(); } }, '휴대폰을 바꿨나요? 복구 코드로 돌아가기'),
+      h('button', { class: 'text-btn center', type: 'button', onclick: () => { mode = 'login'; draw(); } }, '이미 가족이에요? 로그인'),
     );
   };
+  if (state.movedAway) mode = 'login';
   draw();
   return wrap;
 }
@@ -547,6 +597,10 @@ function todayView() {
 
   return h('div', null,
     head,
+    !state.hasPassword ? h('div', { class: 'note warn pw-reminder' },
+      h('p', null, '비밀번호를 정해 두면 휴대폰을 바꿔도 이름과 비밀번호로 내 기록에 다시 들어올 수 있어요.'),
+      h('button', { class: 'btn small primary', type: 'button', disabled: !state.online, onclick: passwordSheet }, '비밀번호 정하기'),
+    ) : null,
     messageSection(day, isFuture),
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '기록'),
@@ -1052,13 +1106,13 @@ function familyView() {
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '설정'),
       h('div', { class: 'group' },
-        row('복구 코드', state.recoveryAt ? '만들어 둠' : '아직 없음', recoverySheet, { needsOnline: true }),
+        row('비밀번호', state.hasPassword ? '설정됨' : '아직 없음', passwordSheet, { needsOnline: true }),
         owner ? row('가족 이름 바꾸기', null, familyNameSheet, { needsOnline: true }) : null,
         row('가족 공간 나가기', null, leaveFlow, { danger: true, needsOnline: true }),
       ),
-      h('p', { class: 'hint pad' }, state.recoveryAt
-        ? '가입 없이 이 기기가 나를 기억해요. 휴대폰을 바꾸면 새 기기에서 복구 코드를 넣어 예전 이름과 기록으로 돌아갈 수 있어요.'
-        : '가입 없이 이 기기가 나를 기억해요. 휴대폰을 바꾸거나 브라우저 데이터를 지우면 내 기록으로 돌아올 수 없으니, 복구 코드를 만들어 두세요.'),
+      h('p', { class: 'hint pad' }, state.hasPassword
+        ? '이 기기는 나를 기억해서 매번 로그인할 필요가 없어요. 휴대폰을 바꾸면 시작 화면의 "이미 가족이에요? 로그인"에서 초대 코드, 이름, 비밀번호로 들어오세요.'
+        : '비밀번호가 없으면 휴대폰을 바꾸거나 브라우저 데이터를 지웠을 때 내 기록으로 돌아올 수 없어요. 비밀번호를 정해 두세요.'),
     ),
   );
 }
@@ -1072,43 +1126,28 @@ async function copyText(text, msg) {
   }
 }
 
-function recoverySheet() {
-  const body = h('div', { class: 'stack' });
-  const sheet = openSheet('복구 코드', body);
-  const showCode = (code) => {
-    clear(body);
-    body.append(
-      h('p', { class: 'sheet-text' }, '새 휴대폰에서 이 코드를 넣으면 지금 이름과 기록으로 돌아갈 수 있어요.'),
-      h('p', { class: 'invite-code recovery-code', 'aria-label': `복구 코드 ${code.replace(/-/g, '').split('').join(' ')}` }, code),
-      h('button', { class: 'btn secondary wide', type: 'button', onclick: () => copyText(code, '복구 코드를 복사했어요.') }, '복사'),
-      h('p', { class: 'note warn' }, '이 창을 닫으면 코드를 다시 볼 수 없어요. 사진을 찍거나 메모장에 적어 두세요.'),
-      h('p', { class: 'hint' }, '이 코드를 아는 사람은 내 자리로 들어올 수 있어요. 가족 단톡방에 올리지 말고 나만 보관하세요.'),
-      h('button', { class: 'btn primary wide', type: 'button', onclick: () => sheet.close() }, '적어 뒀어요'),
-    );
-  };
-  const make = async (btn) => {
-    busy(btn, true, '만드는 중…');
-    try {
-      const code = await saving(() => api.createRecoveryCode());
-      state.recoveryAt = new Date().toISOString();
-      showCode(code);
-      render();
-    } catch { busy(btn, false); }
-  };
-  const btn = h('button', { class: 'btn primary wide', type: 'button' }, state.recoveryAt ? '새 복구 코드 만들기' : '복구 코드 만들기');
-  btn.addEventListener('click', async () => {
-    if (state.recoveryAt) {
-      const ok = await confirmSheet({ title: '새 복구 코드', message: '새로 만들면 예전 복구 코드는 더 이상 쓸 수 없어요.', confirm: '새로 만들기' });
-      if (!ok) return;
-    }
-    make(btn);
-  });
-  body.append(
-    h('p', { class: 'sheet-text' }, state.recoveryAt
-      ? `${D.fmtShort(D.toISO(new Date(state.recoveryAt)))}에 복구 코드를 만들었어요. 안전을 위해 코드는 만들 때 한 번만 보여 줘요. 잃어버렸다면 새로 만드세요.`
-      : '휴대폰을 바꾸거나 브라우저 데이터를 지워도 지금 이름과 기록으로 돌아올 수 있도록 12자리 복구 코드를 만들어 두세요. 비밀번호처럼 나만 보관하는 코드예요.'),
-    btn,
-  );
+function passwordSheet() {
+  const pw = passwordInput('new-password');
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '저장');
+  const sheet = openSheet(state.hasPassword ? '비밀번호 바꾸기' : '비밀번호 정하기', h('form', {
+    class: 'stack',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      if (pw.input.value.length < PW_MIN) { err.textContent = `비밀번호를 ${PW_MIN}자 이상 정해 주세요.`; return; }
+      busy(btn, true, '저장 중…');
+      try {
+        await saving(() => api.setMyPassword(pw.input.value), { success: '비밀번호를 저장했어요.' });
+        state.hasPassword = true;
+        sheet.close();
+        render();
+      } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
+    },
+  },
+  h('p', { class: 'sheet-text' }, `휴대폰을 바꾸면 초대 코드, 이름(${state.me.display_name}), 이 비밀번호로 다시 들어올 수 있어요. 가족에게도 알려 주지 마세요.`),
+  pwField('새 비밀번호', pw, `${PW_MIN}자 이상. 숫자만 써도 돼요.`),
+  err, btn));
 }
 
 function profileSheet() {

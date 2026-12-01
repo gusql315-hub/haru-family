@@ -17,7 +17,6 @@ const state = {
   phase: 'loading',        // loading | ready
   bootError: null,
   session: null,
-  recovery: false,
   me: null,
   family: null,
   members: [],
@@ -93,9 +92,6 @@ window.addEventListener('hashchange', () => {
 // ── 시작 ──────────────────────────────────────────────
 async function boot() {
   captureInvite();
-  const sp = new URLSearchParams(location.search);
-  // 비밀번호 재설정 메일 링크로 들어온 경우 (PKCE 흐름에서는 PASSWORD_RECOVERY 이벤트가 오지 않을 수 있음)
-  if (sp.get('reset') === '1' && sp.has('code')) state.recovery = true;
   if (!configured) { state.phase = 'ready'; render(); return; }
   render();
   let createClient;
@@ -109,24 +105,33 @@ async function boot() {
     return;
   }
   const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
-    auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
   });
   api.setClient(sb);
 
+  // 가입 화면 없이, 이 기기 전용 익명 계정으로 시작합니다. 세션은 이 브라우저에 보관됩니다.
   sb.auth.onAuthStateChange((event, session) => {
     const prevUid = state.session?.user?.id;
     state.session = session;
     // supabase-js 안내에 따라 콜백 안에서 다른 호출을 기다리지 않고 다음 틱으로 넘깁니다.
-    if (event === 'PASSWORD_RECOVERY') { state.recovery = true; state.phase = 'ready'; setTimeout(render); return; }
-    if (!session) { setTimeout(() => { resetFamily(); state.phase = 'ready'; render(); }); return; }
+    if (!session) {
+      setTimeout(() => { resetFamily(); startAnonymous(); });
+      return;
+    }
     if (event === 'INITIAL_SESSION' || session.user.id !== prevUid) setTimeout(afterLogin);
   });
+}
 
-  // 인증 메일 링크(?code=…)를 처리한 뒤 주소창 정리
-  if (new URLSearchParams(location.search).has('code') || new URLSearchParams(location.search).has('error')) {
-    const err = new URLSearchParams(location.search).get('error_description');
-    if (err) setTimeout(() => toast('링크가 만료되었거나 이미 사용되었어요. 다시 로그인해 주세요.', 'error'), 300);
-    setTimeout(() => history.replaceState(null, '', `${location.pathname}${location.hash || '#/today'}`), 1500);
+async function startAnonymous() {
+  state.phase = 'loading';
+  render();
+  try {
+    await api.signInAnonymously(); // 성공하면 onAuthStateChange(SIGNED_IN) → afterLogin
+  } catch (e) {
+    console.error(e);
+    state.bootError = /anonymous/i.test(String(e?.message || e?.code || '')) ? 'anon-disabled' : friendlyError(e);
+    state.phase = 'ready';
+    render();
   }
 }
 
@@ -139,7 +144,6 @@ function resetFamily() {
 }
 
 async function afterLogin() {
-  if (state.recovery) { state.phase = 'ready'; render(); return; }
   state.phase = 'loading';
   render();
   try {
@@ -264,9 +268,9 @@ function render() {
   if (!configured) return root.append(setupNeededView());
   if (state.bootError === 'network') return root.append(loadErrorView());
   if (state.phase === 'loading') return root.append(h('div', { class: 'boot' }, h('div', { class: 'boot-mark', 'aria-hidden': 'true' }), h('p', null, '불러오는 중…')));
-  if (state.recovery) return root.append(recoveryView());
-  if (!state.session) return root.append(authView());
+  if (state.bootError === 'anon-disabled') return root.append(anonDisabledView());
   if (state.bootError) return root.append(retryView(state.bootError));
+  if (!state.session) return root.append(h('div', { class: 'boot' }, h('div', { class: 'boot-mark', 'aria-hidden': 'true' }), h('p', null, '불러오는 중…')));
   if (!state.me) return root.append(onboardingView());
   root.append(shellView());
 }
@@ -306,129 +310,23 @@ function loadErrorView() {
 function retryView(message) {
   return h('main', { class: 'center-page' },
     h('h1', { class: 'title' }, '하루함께'),
-    h('p', { class: 'lead' }, '가족 정보를 불러오지 못했어요.'),
+    h('p', { class: 'lead' }, '시작하지 못했어요.'),
     h('p', { class: 'muted' }, message),
-    h('div', { class: 'btn-col' },
-      h('button', { class: 'btn primary', type: 'button', onclick: afterLogin }, '다시 시도'),
-      h('button', { class: 'btn plain', type: 'button', onclick: () => api.signOut().catch(() => {}) }, '로그아웃'),
-    ),
+    h('button', { class: 'btn primary', type: 'button', onclick: () => { state.bootError = null; return state.session ? afterLogin() : startAnonymous(); } }, '다시 시도'),
   );
 }
 
-// ── 로그인 / 가입 ─────────────────────────────────────
-function authView() {
-  let mode = 'login';
-  const wrap = h('main', { class: 'center-page auth' });
-  const pending = storage.get(INVITE_KEY);
-
-  const draw = () => {
-    clear(wrap);
-    const email = h('input', { type: 'email', autocomplete: 'email', required: true, inputmode: 'email', placeholder: 'name@example.com' });
-    const pw = h('input', { type: 'password', autocomplete: mode === 'login' ? 'current-password' : 'new-password', required: true, minlength: '8' });
-    const pw2 = mode === 'signup' ? h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: '8' }) : null;
-    const submit = h('button', { class: 'btn primary wide', type: 'submit' }, mode === 'login' ? '로그인' : '가입하기');
-    const err = h('p', { class: 'form-error', role: 'alert' });
-
-    const form = h('form', {
-      class: 'stack',
-      novalidate: true,
-      onsubmit: async (e) => {
-        e.preventDefault();
-        err.textContent = '';
-        const em = email.value.trim();
-        if (!/^\S+@\S+\.\S+$/.test(em)) { err.textContent = '이메일 주소를 확인해 주세요.'; return; }
-        if (pw.value.length < 8) { err.textContent = '비밀번호는 8자 이상이어야 해요.'; return; }
-        if (pw2 && pw.value !== pw2.value) { err.textContent = '비밀번호가 서로 달라요.'; return; }
-        busy(submit, true, mode === 'login' ? '로그인 중…' : '가입 중…');
-        try {
-          if (mode === 'login') {
-            await api.signIn(em, pw.value);
-          } else {
-            const data = await api.signUp(em, pw.value);
-            if (!data.session) {
-              clear(wrap).append(
-                h('h1', { class: 'title' }, '메일을 확인해 주세요'),
-                h('p', { class: 'lead' }, `${em}로 인증 메일을 보냈어요.`),
-                h('p', { class: 'muted' }, '메일의 링크를 누르면 가입이 완료돼요. 메일이 보이지 않으면 스팸함도 확인해 주세요.'),
-                h('button', { class: 'btn secondary', type: 'button', onclick: () => { mode = 'login'; draw(); } }, '로그인 화면으로'),
-              );
-              return;
-            }
-          }
-        } catch (ex) {
-          err.textContent = friendlyError(ex);
-          busy(submit, false);
-        }
-      },
-    },
-    field('이메일', email),
-    field('비밀번호', pw, mode === 'signup' ? '8자 이상' : null),
-    pw2 ? field('비밀번호 확인', pw2) : null,
-    err,
-    submit,
-    );
-
-    wrap.append(
-      h('div', { class: 'auth-head' },
-        h('div', { class: 'app-mark', 'aria-hidden': 'true' }),
-        h('h1', { class: 'title' }, '하루함께'),
-        h('p', { class: 'lead' }, '가족이 함께 쓰는 하루 기록'),
-      ),
-      pending ? h('p', { class: 'note' }, `초대 코드 ${pending}가 저장되어 있어요. 로그인하거나 가입하면 바로 참여할 수 있어요.`) : null,
-      h('div', { class: 'segmented', role: 'tablist' },
-        h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'login'), onclick: () => { mode = 'login'; draw(); } }, '로그인'),
-        h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'signup'), onclick: () => { mode = 'signup'; draw(); } }, '회원가입'),
-      ),
-      offlineBanner(),
-      form,
-      mode === 'login' ? h('button', { class: 'text-btn center', type: 'button', onclick: () => resetPasswordSheet(email.value) }, '비밀번호를 잊었어요') : null,
-    );
-  };
-  draw();
-  return wrap;
-}
-
-function resetPasswordSheet(prefill) {
-  const email = h('input', { type: 'email', autocomplete: 'email', value: prefill || '' });
-  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '재설정 메일 보내기');
-  const err = h('p', { class: 'form-error', role: 'alert' });
-  const sheet = openSheet('비밀번호 재설정', h('form', {
-    class: 'stack',
-    onsubmit: async (e) => {
-      e.preventDefault();
-      if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) { err.textContent = '이메일 주소를 확인해 주세요.'; return; }
-      busy(btn, true, '보내는 중…');
-      try {
-        await api.sendPasswordReset(email.value.trim());
-        sheet.close();
-        toast('메일을 보냈어요. 메일의 링크를 눌러 새 비밀번호를 정해 주세요.');
-      } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
-    },
-  }, field('가입한 이메일', email), err, btn));
-}
-
-function recoveryView() {
-  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
-  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
-  const err = h('p', { class: 'form-error', role: 'alert' });
-  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '비밀번호 변경');
+function anonDisabledView() {
   return h('main', { class: 'center-page' },
-    h('h1', { class: 'title' }, '새 비밀번호'),
-    h('form', {
-      class: 'stack',
-      onsubmit: async (e) => {
-        e.preventDefault();
-        if (pw.value.length < 8) { err.textContent = '비밀번호는 8자 이상이어야 해요.'; return; }
-        if (pw.value !== pw2.value) { err.textContent = '비밀번호가 서로 달라요.'; return; }
-        busy(btn, true, '변경 중…');
-        try {
-          await api.updatePassword(pw.value);
-          state.recovery = false;
-          toast('비밀번호를 바꿨어요.');
-          afterLogin();
-        } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
-      },
-    }, field('새 비밀번호', pw, '8자 이상'), field('새 비밀번호 확인', pw2), err, btn),
+    h('h1', { class: 'title' }, '하루함께'),
+    h('p', { class: 'lead' }, '아직 시작할 수 없어요.'),
+    h('div', { class: 'group' },
+      h('div', { class: 'group-body prose' },
+        h('p', null, '가입 없이 쓰려면 Supabase에서 "익명 로그인"을 켜야 해요.'),
+        h('p', { class: 'hint' }, 'Supabase 대시보드 → Authentication → Sign In / Providers → Allow anonymous sign-ins'),
+      ),
+    ),
+    h('button', { class: 'btn primary', type: 'button', onclick: () => location.reload() }, '다시 시도'),
   );
 }
 
@@ -458,9 +356,9 @@ function onboardingView() {
     clear(wrap);
     const err = h('p', { class: 'form-error', role: 'alert' });
     const myName = h('input', { type: 'text', maxlength: '20', placeholder: '예: 엄마, 지민', autocomplete: 'nickname' });
-    const famName = h('input', { type: 'text', maxlength: '40', placeholder: '예: 우리집' });
+    const famName = h('input', { type: 'text', maxlength: '40', placeholder: '예: 우리집', value: '우리 가족' });
     const code = h('input', { type: 'text', maxlength: '9', placeholder: '8자리 코드', autocapitalize: 'characters', autocomplete: 'off', value: pending || '', class: 'code-input' });
-    const btn = h('button', { class: 'btn primary wide', type: 'submit' }, mode === 'create' ? '가족 공간 만들기' : '참여하기');
+    const btn = h('button', { class: 'btn primary wide', type: 'submit' }, mode === 'create' ? '시작하기' : '참여하기');
 
     const form = h('form', {
       class: 'stack',
@@ -469,7 +367,7 @@ function onboardingView() {
         err.textContent = '';
         const nm = myName.value.trim();
         if (!nm) { err.textContent = '가족이 부를 내 이름을 적어 주세요.'; return; }
-        if (mode === 'create' && !famName.value.trim()) { err.textContent = '가족 공간 이름을 적어 주세요.'; return; }
+        if (mode === 'create' && !famName.value.trim()) { err.textContent = '가족 이름을 적어 주세요.'; return; }
         const cd = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
         if (mode === 'join' && cd.length !== 8) { err.textContent = '초대 코드 8자리를 확인해 주세요.'; return; }
         busy(btn, true, '연결 중…');
@@ -490,30 +388,32 @@ function onboardingView() {
           }
           storage.del(INVITE_KEY);
           await afterLogin();
-          toast(mode === 'create' ? '가족 공간을 만들었어요. 가족 탭에서 초대할 수 있어요.' : '가족 공간에 참여했어요.');
+          toast(mode === 'create' ? '시작했어요. 가족 탭에서 가족을 초대할 수 있어요.' : '가족 공간에 참여했어요.');
         } catch (ex) {
           err.textContent = friendlyError(ex);
           busy(btn, false);
         }
       },
     },
-    mode === 'create' ? field('가족 공간 이름', famName) : field('초대 코드', code, '가족에게 받은 링크로 들어오면 자동으로 채워져요.'),
     field('내 이름', myName, '가족에게 보이는 이름이에요.'),
+    mode === 'create' ? field('가족 이름', famName, '나중에 가족 탭에서 바꿀 수 있어요.') : field('초대 코드', code, '가족에게 받은 링크로 들어오면 자동으로 채워져요.'),
     h('div', { class: 'field' }, h('span', { class: 'label' }, '내 색상'), colorPicker(color, (c) => { color = c; })),
     err,
     btn,
     );
 
     wrap.append(
-      h('h1', { class: 'title' }, '가족 공간 연결'),
-      h('p', { class: 'lead' }, '가족마다 따로 된 공간에 기록이 저장돼요.'),
+      h('div', { class: 'auth-head' },
+        h('div', { class: 'app-mark', 'aria-hidden': 'true' }),
+        h('h1', { class: 'title' }, '하루함께'),
+        h('p', { class: 'lead' }, mode === 'join' ? '이름만 적으면 가족 공간에 들어가요.' : '이름을 정하고 시작해요.'),
+      ),
       h('div', { class: 'segmented', role: 'tablist' },
-        h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'create'), onclick: () => { mode = 'create'; draw(); } }, '새로 만들기'),
-        h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'join'), onclick: () => { mode = 'join'; draw(); } }, '초대 코드로 참여'),
+        h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'create'), onclick: () => { mode = 'create'; draw(); } }, '새 가족 만들기'),
+        h('button', { type: 'button', role: 'tab', 'aria-selected': String(mode === 'join'), onclick: () => { mode = 'join'; draw(); } }, '초대받았어요'),
       ),
       offlineBanner(),
       form,
-      h('button', { class: 'text-btn center', type: 'button', onclick: () => api.signOut().catch(() => {}) }, `${state.session.user.email} 로그아웃`),
     );
   };
   draw();
@@ -1080,7 +980,7 @@ function familyView() {
       h('h2', { class: 'section-title' }, '가족 초대'),
       h('div', { class: 'group' },
         h('div', { class: 'invite' },
-          h('p', { class: 'hint' }, '이 코드나 링크를 가족에게 보내 주세요. 가입한 뒤 코드를 입력하면 이 공간에 참여해요.'),
+          h('p', { class: 'hint' }, '이 링크를 가족에게 보내 주세요. 링크를 열고 이름만 적으면 이 공간에 참여해요.'),
           h('p', { class: 'invite-code', 'aria-label': `초대 코드 ${code.split('').join(' ')}` }, `${code.slice(0, 4)} ${code.slice(4)}`),
           h('div', { class: 'btn-row' },
             h('button', { class: 'btn secondary', type: 'button', onclick: () => copyText(inviteLink(code), '초대 링크를 복사했어요.') }, '링크 복사'),
@@ -1131,17 +1031,12 @@ function familyView() {
     ) : null,
 
     h('section', { class: 'section' },
-      h('h2', { class: 'section-title' }, '계정'),
+      h('h2', { class: 'section-title' }, '설정'),
       h('div', { class: 'group' },
-        row('이메일', state.session.user.email),
-        owner ? row('가족 공간 이름 바꾸기', null, familyNameSheet, { needsOnline: true }) : null,
-        row('비밀번호 변경', null, passwordSheet, { needsOnline: true }),
-        row('로그아웃', null, async () => {
-          const ok = await confirmSheet({ title: '로그아웃', message: '이 기기에서 로그아웃할까요? 기록은 그대로 남아 있어요.', confirm: '로그아웃' });
-          if (ok) api.signOut().catch((e) => toast(friendlyError(e), 'error'));
-        }),
+        owner ? row('가족 이름 바꾸기', null, familyNameSheet, { needsOnline: true }) : null,
         row('가족 공간 나가기', null, leaveFlow, { danger: true, needsOnline: true }),
       ),
+      h('p', { class: 'hint pad' }, '가입 없이 이 기기가 나를 기억해요. 브라우저 데이터를 지우거나 휴대폰을 바꾸면 초대 코드로 다시 참여해야 하고, 그 전 기록은 예전 이름으로 남아요.'),
     ),
   );
 }
@@ -1265,27 +1160,6 @@ function familyNameSheet() {
       } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
     },
   }, field('이름', name), err, btn));
-}
-
-function passwordSheet() {
-  const pw = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
-  const pw2 = h('input', { type: 'password', autocomplete: 'new-password', minlength: '8' });
-  const err = h('p', { class: 'form-error', role: 'alert' });
-  const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '변경');
-  const sheet = openSheet('비밀번호 변경', h('form', {
-    class: 'stack',
-    onsubmit: async (e) => {
-      e.preventDefault();
-      if (pw.value.length < 8) { err.textContent = '비밀번호는 8자 이상이어야 해요.'; return; }
-      if (pw.value !== pw2.value) { err.textContent = '비밀번호가 서로 달라요.'; return; }
-      busy(btn, true, '변경 중…');
-      try {
-        await api.updatePassword(pw.value);
-        sheet.close();
-        toast('비밀번호를 바꿨어요.');
-      } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
-    },
-  }, field('새 비밀번호', pw, '8자 이상'), field('새 비밀번호 확인', pw2), err, btn));
 }
 
 async function leaveFlow() {

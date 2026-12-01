@@ -63,12 +63,12 @@ export async function deleteHabit(id) {
 // ── 월별 기록 ─────────────────────────────────────────
 export async function loadMonth(familyId, ym) {
   const [from, to] = monthRange(ym);
-  const [checks, workouts, verses] = await Promise.all([
+  const [checks, workouts, messages] = await Promise.all([
     sb.from('checks').select('*').eq('family_id', familyId).gte('day', from).lte('day', to).then(check),
     sb.from('workouts').select('*').eq('family_id', familyId).gte('day', from).lte('day', to).order('created_at').then(check),
-    sb.from('verses').select('*').eq('family_id', familyId).gte('day', from).lte('day', to).then(check),
+    sb.from('messages').select('*').eq('family_id', familyId).gte('day', from).lte('day', to).order('created_at').then(check),
   ]);
-  return { checks, workouts, verses };
+  return { checks, workouts, messages };
 }
 
 export async function addCheck(row) {
@@ -86,25 +86,10 @@ export async function deleteWorkout(id) {
   check(await sb.from('workouts').delete().eq('id', id));
 }
 
-export async function saveVerse(row, id) {
-  if (id) return check(await sb.from('verses').update(row).eq('id', id).select().single());
-  return check(await sb.from('verses').insert(row).select().single());
+export async function saveMessage(row, id) {
+  if (id) return check(await sb.from('messages').update(row).eq('id', id).select().single());
+  return check(await sb.from('messages').insert(row).select().single());
 }
-export async function deleteVerse(id) {
-  check(await sb.from('verses').delete().eq('id', id));
-}
-export async function verseDaysIn(familyId, days) {
-  if (!days.length) return new Set();
-  const rows = check(await sb.from('verses').select('day').eq('family_id', familyId).in('day', days));
-  return new Set(rows.map((r) => r.day));
-}
-export async function insertVerses(rows) {
-  if (!rows.length) return [];
-  return check(await sb.from('verses').insert(rows).select('id'));
-}
-export async function countVersesFrom(familyId, fromDay) {
-  const { count, error } = await sb.from('verses').select('id', { count: 'exact', head: true })
-    .eq('family_id', familyId).gte('day', fromDay);
-  if (error) throw error;
-  return count || 0;
+export async function deleteMessage(id) {
+  check(await sb.from('messages').delete().eq('id', id));
 }

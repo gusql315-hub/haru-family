@@ -655,3 +655,41 @@ revoke execute on function public.set_my_password(text), public.has_password(), 
   from public, anon;
 grant execute on function public.set_my_password(text), public.has_password(), public.login_member(text, text, text)
   to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 9. 항목 아이콘
+--    항목마다 아이콘을 고릅니다(앱의 public/js/icons.js 목록과 같아야 함).
+--    비어 있으면 앱이 종류별 기본 아이콘(성경 읽기=bible, 운동=dumbbell, 그 밖=check)을 씁니다.
+--    이미 위 1~8을 실행한 프로젝트라면 이 9번 부분만 따로 실행하면 됩니다.
+-- ---------------------------------------------------------------------
+alter table public.habits add column icon text
+  check (icon is null or icon in ('bible', 'dumbbell', 'walk', 'book', 'water', 'pencil', 'heart', 'pill', 'moon', 'sun', 'apple', 'check'));
+update public.habits set icon = 'bible'    where kind = 'bible'    and icon is null;
+update public.habits set icon = 'dumbbell' where kind = 'exercise' and icon is null;
+grant insert (icon), update (icon) on public.habits to authenticated;
+
+-- 새 가족의 기본 항목에 기본 아이콘을 넣습니다(위 3번 create_family를 대체).
+create or replace function public.create_family(p_family_name text, p_display_name text, p_color text)
+returns uuid language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  fid uuid;
+begin
+  if uid is null then raise exception 'not_authenticated'; end if;
+  if exists (select 1 from public.members where user_id = uid) then
+    raise exception 'already_in_family';
+  end if;
+
+  insert into public.families (name, invite_code, created_by)
+  values (btrim(p_family_name), public.new_invite_code(), uid)
+  returning id into fid;
+
+  insert into public.members (family_id, user_id, display_name, color, role)
+  values (fid, uid, btrim(p_display_name), p_color, 'owner');
+
+  insert into public.habits (family_id, name, kind, sort_order, icon) values
+    (fid, '성경 읽기', 'bible', 1, 'bible'),
+    (fid, '운동', 'exercise', 2, 'dumbbell');
+
+  return fid;
+end $$;

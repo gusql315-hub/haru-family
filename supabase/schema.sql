@@ -423,3 +423,126 @@ create policy messages_delete on public.messages for delete to authenticated
   using (member_id = public.my_member_id());
 
 alter publication supabase_realtime add table public.messages;
+
+-- ---------------------------------------------------------------------
+-- 7. 같은 이름 막기 + 복구 코드 (휴대폰을 바꿔도 이어 쓰기)
+--    이미 위 1~6을 실행한 프로젝트라면 이 7번 부분만 따로 실행하면 됩니다.
+-- ---------------------------------------------------------------------
+
+-- 한 가족 안에서 같은 이름(앞뒤 공백·영문 대소문자 무시)은 한 명만
+create unique index members_family_name_unique on public.members (family_id, lower(btrim(display_name)));
+
+-- 참여할 때 같은 이름이 있으면 알려 줍니다(위 3번 join_family를 대체).
+create or replace function public.join_family(p_code text, p_display_name text, p_color text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  fid uuid;
+  recent int;
+begin
+  if uid is null then raise exception 'not_authenticated'; end if;
+  if exists (select 1 from public.members where user_id = uid) then
+    return jsonb_build_object('ok', false, 'error', 'already_in_family');
+  end if;
+
+  select count(*) into recent from public.invite_attempts
+   where user_id = uid and created_at > now() - interval '10 minutes';
+  if recent >= 10 then
+    return jsonb_build_object('ok', false, 'error', 'too_many_attempts');
+  end if;
+  insert into public.invite_attempts (user_id) values (uid);
+
+  select id into fid from public.families
+   where invite_code = upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'));
+  if fid is null then
+    return jsonb_build_object('ok', false, 'error', 'invalid_code');
+  end if;
+
+  if exists (select 1 from public.members
+              where family_id = fid and lower(btrim(display_name)) = lower(btrim(p_display_name))) then
+    return jsonb_build_object('ok', false, 'error', 'name_taken');
+  end if;
+
+  insert into public.members (family_id, user_id, display_name, color, role)
+  values (fid, uid, btrim(p_display_name), p_color, 'member');
+
+  return jsonb_build_object('ok', true, 'family_id', fid);
+end $$;
+
+-- 복구 코드: 원문은 저장하지 않고 SHA-256 해시만 보관합니다. 클라이언트는 이 테이블에 접근할 수 없습니다.
+create table public.recovery_codes (
+  member_id   uuid primary key references public.members(id) on delete cascade,
+  code_hash   text not null unique,
+  created_at  timestamptz not null default now()
+);
+alter table public.recovery_codes enable row level security;
+revoke all on public.recovery_codes from anon, authenticated;
+
+create or replace function public.recovery_hash(p_code text)
+returns text language sql immutable set search_path = '' as $$
+  select encode(sha256(convert_to(upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g')), 'UTF8')), 'hex')
+$$;
+
+-- 12자리 코드(32자 문자 집합, 60비트). XXXX-XXXX-XXXX 형식으로 돌려줍니다.
+create or replace function public.create_recovery_code()
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare
+  alphabet constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  mid uuid := public.my_member_id();
+  b1 bytea; b2 bytea;
+  raw text := '';
+  idx int[] := array[0,1,2,3,4,5,9,10,11,12,13,14];
+  i int;
+begin
+  if mid is null then raise exception 'not_in_family'; end if;
+  b1 := uuid_send(gen_random_uuid());
+  b2 := uuid_send(gen_random_uuid());
+  for i in 1..12 loop
+    raw := raw || substr(alphabet, (get_byte(case when i <= 6 then b1 else b2 end, idx[i]) % 32) + 1, 1);
+  end loop;
+  insert into public.recovery_codes (member_id, code_hash) values (mid, public.recovery_hash(raw))
+  on conflict (member_id) do update set code_hash = excluded.code_hash, created_at = now();
+  return substr(raw, 1, 4) || '-' || substr(raw, 5, 4) || '-' || substr(raw, 9, 4);
+end $$;
+
+-- 내 복구 코드를 만든 시각(없으면 null)
+create or replace function public.recovery_status()
+returns timestamptz language sql stable security definer set search_path = '' as $$
+  select r.created_at from public.recovery_codes r where r.member_id = public.my_member_id()
+$$;
+
+-- 새 기기에서 복구 코드로 예전 구성원 자리를 이어받습니다. 예전 기기는 더 이상 이 구성원이 아닙니다.
+create or replace function public.restore_member(p_code text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  mid uuid;
+  fid uuid;
+  recent int;
+begin
+  if uid is null then raise exception 'not_authenticated'; end if;
+  if exists (select 1 from public.members where user_id = uid) then
+    return jsonb_build_object('ok', false, 'error', 'already_in_family');
+  end if;
+
+  select count(*) into recent from public.invite_attempts
+   where user_id = uid and created_at > now() - interval '10 minutes';
+  if recent >= 10 then
+    return jsonb_build_object('ok', false, 'error', 'too_many_attempts');
+  end if;
+  insert into public.invite_attempts (user_id) values (uid);
+
+  select r.member_id into mid from public.recovery_codes r where r.code_hash = public.recovery_hash(p_code);
+  if mid is null then
+    return jsonb_build_object('ok', false, 'error', 'invalid_code');
+  end if;
+
+  update public.members set user_id = uid where id = mid returning family_id into fid;
+  return jsonb_build_object('ok', true, 'family_id', fid);
+end $$;
+
+revoke execute on function public.recovery_hash(text), public.create_recovery_code(),
+  public.recovery_status(), public.restore_member(text) from public, anon;
+revoke execute on function public.recovery_hash(text) from authenticated;
+grant execute on function public.create_recovery_code(), public.recovery_status(), public.restore_member(text)
+  to authenticated;

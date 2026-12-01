@@ -1,5 +1,5 @@
 // 앱 화면(HTML·CSS·JS·아이콘)만 캐시합니다. 가족 기록(Supabase 요청)은 캐시하지 않고 항상 서버에서 받습니다.
-const VERSION = 'haru-v4';
+const VERSION = 'haru-v5';
 const SHELL = [
   './',
   './index.html',

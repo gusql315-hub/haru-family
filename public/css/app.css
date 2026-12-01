@@ -336,7 +336,9 @@ button.cal-cell:active { background: var(--surface-2); }
 
 /* ── 가족 ─────────────────────────────────────── */
 .invite { padding: 16px; display: grid; gap: 14px; position: relative; }
+.note.warn { background: var(--warn-bg); color: var(--warn-text); }
 .invite-code { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.recovery-code { text-align: center; font-size: 26px; letter-spacing: 0.08em; padding: 14px 8px; background: var(--bg); border-radius: 12px; }
 .rt { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 14px; color: var(--text-2); }
 .rt-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 .rt-on .rt-dot { background: #2FA36B; }

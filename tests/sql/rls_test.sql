@@ -26,7 +26,8 @@ insert into auth.users values
   ('aaaaaaaa-0000-4000-8000-000000000001', 'a@example.com'),
   ('bbbbbbbb-0000-4000-8000-000000000002', 'b@example.com'),
   ('cccccccc-0000-4000-8000-000000000003', 'c@example.com'),
-  ('dddddddd-0000-4000-8000-000000000004', 'd@example.com');
+  ('dddddddd-0000-4000-8000-000000000004', 'd@example.com'),
+  ('eeeeeeee-0000-4000-8000-000000000005', 'e@example.com');
 
 -- ── A: 가족 만들기 ─────────────────────────────────────────
 set role authenticated;
@@ -127,6 +128,43 @@ select public.join_family('AAAAAAA' || n::text, 'x', '#000000') from generate_se
 select public.join_family('BBBBBBB2', 'x', '#000000') \g /dev/null
 select public.join_family('BBBBBBB3', 'x', '#000000') \g /dev/null
 select t.ok((public.join_family(:'code1b', 'x', '#000000')->>'error') = 'too_many_attempts', 'D: 10회 실패 후 올바른 코드도 잠시 차단');
+reset role;
+
+-- ── 같은 이름 막기 ─────────────────────────────────────────
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
+select t.fails($$update public.members set display_name = ' 엄마 ' where user_id = auth.uid()$$, 'C: 가족 안의 다른 사람 이름으로 바꾸기 불가');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
+select t.ok((public.join_family(:'code1b', '딸', '#000000')->>'error') = 'name_taken', 'E: 같은 이름으로 참여 불가');
+select t.ok((select count(*) from public.members) = 0, 'E: 참여 실패 후 가족이 보이지 않음');
+reset role;
+
+-- ── 복구 코드 ─────────────────────────────────────────────
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
+select t.ok(public.recovery_status() is null, 'C: 처음에는 복구 코드 없음');
+select public.create_recovery_code() as rc_old \gset
+select public.create_recovery_code() as rc_c \gset
+select t.ok(:'rc_c' ~ '^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$' and :'rc_c' <> :'rc_old', 'C: 복구 코드 12자리 생성·재발급');
+select t.ok(public.recovery_status() is not null, 'C: 복구 코드 상태 확인');
+select t.fails($$select * from public.recovery_codes$$, 'C: 저장된 복구 코드 직접 읽기 불가');
+select t.fails($$select public.recovery_hash('x')$$, 'C: 해시 함수 직접 호출 불가');
+reset role;
+select t.ok((select code_hash from public.recovery_codes) <> replace(:'rc_c', '-', ''), '복구 코드 원문은 저장하지 않음');
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
+select t.ok((public.restore_member(:'rc_old')->>'error') = 'invalid_code', 'E: 재발급 전 예전 코드는 무효');
+select t.ok((public.restore_member(lower(replace(:'rc_c', '-', '')))->>'ok')::boolean, 'E: 복구 코드로 딸 자리 이어받기(소문자·하이픈 없이 입력)');
+select t.ok(public.my_member_id() = :'mem_c'::uuid, 'E: 이제 딸 구성원으로 인식');
+select t.ok((select count(*) from public.messages where member_id = :'mem_c') = 1, 'E: 딸의 예전 한마디가 내 기록으로 보임');
+update public.messages set body = '새 기기에서 수정' where member_id = :'mem_c';
+select t.ok((select body from public.messages where member_id = :'mem_c') = '새 기기에서 수정', 'E: 이어받은 기록 수정 가능');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
+select t.ok(public.my_member_id() is null and (select count(*) from public.messages) = 0, 'C(예전 기기): 더 이상 가족 기록에 접근 불가');
 reset role;
 
 -- ── anon(로그인 전) 접근 차단 ──────────────────────────────

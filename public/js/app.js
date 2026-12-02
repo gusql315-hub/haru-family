@@ -32,6 +32,9 @@ const state = {
   online: navigator.onLine,
   installEvent: null,
   pending: new Set(),      // 저장 중인 체크 버튼 키
+  streaks: null,           // { day, map: Map('구성원:항목' → { streak, done }) }
+  streakLoading: null,
+  streakFailed: null,
   filter: loadFilter(),
 };
 
@@ -141,6 +144,7 @@ function resetFamily() {
   Object.assign(state, {
     me: null, family: null, members: [], habits: [], hasPassword: true, mustChangePw: false, pwResetAt: null, data: { checks: [], workouts: [], messages: [] },
     loadedMonth: null, monthLoading: null, monthError: null, realtime: 'off',
+    streaks: null, streakLoading: null, streakFailed: null,
   });
 }
 
@@ -201,6 +205,37 @@ function ensureMonth(ym) {
   return false;
 }
 
+// ── 연속 기록 ─────────────────────────────────────────
+function invalidateStreaks() { state.streaks = null; state.streakFailed = null; }
+function ensureStreaks(day) {
+  if (state.streaks?.day === day || state.streakLoading === day || state.streakFailed === day || !state.online) return;
+  loadStreaks(day);
+}
+async function loadStreaks(day) {
+  state.streakLoading = day;
+  try {
+    const rows = await api.familyStreaks(day);
+    if (state.streakLoading !== day) return;
+    state.streaks = { day, map: new Map((rows || []).map((r) => [`${r.member_id}:${r.habit_id}`, { streak: r.streak, done: r.done_on_day }])) };
+  } catch (e) {
+    console.error('streaks failed', e);
+    state.streakFailed = day; // 연속 기록은 부가 정보라 실패해도 화면은 그대로 둠
+  } finally {
+    if (state.streakLoading === day) { state.streakLoading = null; render(); }
+  }
+}
+function streakOf(memberId, habitId, day) {
+  if (state.streaks?.day !== day) return null;
+  return state.streaks.map.get(`${memberId}:${habitId}`) || null;
+}
+function streakBadge(habit, day) {
+  const s = streakOf(state.me.id, habit.id, day);
+  if (!s || s.streak < 2) return null;
+  return s.done
+    ? h('span', { class: 'streak', title: `${s.streak}일 연속으로 했어요` }, h('span', { 'aria-hidden': 'true' }, '🔥'), `연속 ${s.streak}일째`)
+    : h('span', { class: 'streak waiting', title: `어제까지 ${s.streak}일 연속. 이날 하면 이어져요.` }, h('span', { 'aria-hidden': 'true' }, '🔥'), `${s.streak}일 연속 중`);
+}
+
 // ── 실시간 반영 ───────────────────────────────────────
 let refreshTimer = null;
 let refreshBase = false;
@@ -218,6 +253,7 @@ function refreshSoon(base = false) {
         const d = await api.loadMonth(state.family.id, state.loadedMonth);
         state.data = d;
       }
+      invalidateStreaks();
       render();
     } catch (e) {
       console.error('refresh failed', e);
@@ -598,9 +634,12 @@ function todayView() {
 
   const checkHabits = state.habits.filter((x) => x.kind !== 'exercise');
   const ex = exerciseHabit();
+  ensureStreaks(day);
 
   return h('div', null,
     head,
+    !isFuture ? summaryCard(day) : null,
+    !isFuture ? familyCheer(day) : null,
     state.mustChangePw ? h('div', { class: 'note warn pw-reminder', role: 'status' },
       h('p', null, `관리자가 ${state.pwResetAt ? D.fmtShort(D.toISO(new Date(state.pwResetAt))) + '에 ' : ''}내 비밀번호를 초기화했어요. 새 비밀번호를 정해 주세요. 본인이 부탁한 게 아니라면 관리자에게 물어보세요.`),
       h('button', { class: 'btn small primary', type: 'button', disabled: !state.online, onclick: passwordSheet }, '새 비밀번호 정하기'),
@@ -608,7 +647,6 @@ function todayView() {
       h('p', null, '비밀번호를 정해 두면 휴대폰을 바꿔도 이름과 비밀번호로 내 기록에 다시 들어올 수 있어요.'),
       h('button', { class: 'btn small primary', type: 'button', disabled: !state.online, onclick: passwordSheet }, '비밀번호 정하기'),
     ) : null,
-    messageSection(day, isFuture),
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '기록'),
       isFuture ? h('p', { class: 'hint' }, '아직 오지 않은 날은 기록할 수 없어요.') : null,
@@ -617,7 +655,40 @@ function todayView() {
       ),
       !ex && !checkHabits.length ? h('p', { class: 'empty' }, '항목이 없어요. 가족 탭에서 추가할 수 있어요.') : null,
     ),
+    messageSection(day, isFuture),
   );
+}
+
+// 그날 누가 어떤 항목을 했는지(구성원 id 집합)
+function doneMembers(habit, day) {
+  if (habit.kind === 'exercise') return new Set(state.data.workouts.filter((w) => w.day === day).map((w) => w.member_id));
+  return new Set(state.data.checks.filter((c) => c.day === day && c.habit_id === habit.id).map((c) => c.member_id));
+}
+
+function summaryCard(day) {
+  const total = state.habits.length;
+  if (!total) return null;
+  const mine = state.habits.filter((x) => doneMembers(x, day).has(state.me.id)).length;
+  const when = day === D.todayISO() ? '오늘' : '이날';
+  const text = mine === total
+    ? [`${when} 할 일을 모두 했어요 `, h('span', { 'aria-hidden': 'true' }, '👏')]
+    : [`${when} 나는 ${total}개 중 `, h('strong', null, `${mine}개`), ' 했어요'];
+  return h('div', { class: 'group summary', style: { '--c': state.me.color } },
+    h('p', { class: 'summary-text' }, text),
+    h('div', { class: 'progress', role: 'progressbar', 'aria-label': '내 진행률', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(mine) },
+      h('div', { class: 'progress-bar', style: { width: `${Math.round((mine / total) * 100)}%` } })),
+  );
+}
+
+// 가족 모두(2명 이상) 해낸 항목이 있으면 축하
+function familyCheer(day) {
+  if (state.members.length < 2) return null;
+  const all = state.habits.filter((x) => { const done = doneMembers(x, day); return state.members.every((m) => done.has(m.id)); });
+  if (!all.length) return null;
+  const when = day === D.todayISO() ? '오늘' : '이날';
+  return h('p', { class: 'cheer', role: 'status' },
+    h('span', { class: 'cheer-emoji', 'aria-hidden': 'true' }, '🎉'),
+    `${when} 우리 가족 모두 ${all.map((x) => x.name).join('·')} 완료!`);
 }
 
 function messageSection(day, isFuture) {
@@ -707,14 +778,16 @@ function messageSheet(existing, day) {
   const sheet = openSheet(existing ? '한마디 수정' : '가족에게 한마디', form);
 }
 
-function whoChips(doneIds) {
+function whoChips(doneIds, habit = null, day = null) {
   return h('div', { class: 'who' },
     state.members.map((m) => {
       const done = doneIds.has(m.id);
+      const s = habit && done && m.id !== state.me.id ? streakOf(m.id, habit.id, day) : null;
       return h('span', { class: `who-chip ${done ? 'done' : ''}`, style: { '--c': m.color } },
         swatch(m.color, done ? 'filled' : 'outline'),
         m.display_name,
-        h('span', { class: 'sr-only' }, done ? ' 완료' : ' 아직'));
+        s && s.streak >= 2 ? h('span', { class: 'who-streak', title: `${s.streak}일 연속` }, h('span', { 'aria-hidden': 'true' }, '🔥'), s.streak) : null,
+        h('span', { class: 'sr-only' }, done ? (s && s.streak >= 2 ? ` 완료, ${s.streak}일 연속` : ' 완료') : ' 아직'));
     }),
   );
 }
@@ -726,7 +799,7 @@ function checkRow(habit, day, isFuture) {
   const key = `${habit.id}:${day}`;
   const pending = state.pending.has(key);
   const btn = h('button', {
-    class: `check-btn ${mine ? 'on' : ''} ${pending ? 'pending' : ''}`,
+    class: `check-btn ${mine ? 'on' : ''} ${pending ? 'pending' : ''} ${mine && state.justChecked === key ? 'just-on' : ''}`,
     type: 'button',
     style: { '--c': state.me.color },
     'aria-pressed': String(Boolean(mine)),
@@ -737,8 +810,8 @@ function checkRow(habit, day, isFuture) {
   btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
   return h('div', { class: 'row habit-row' },
     h('div', { class: 'habit-main' },
-      h('div', { class: 'habit-name' }, habitIcon(habit), habit.name),
-      whoChips(doneIds),
+      h('div', { class: 'habit-name' }, habitIcon(habit), habit.name, streakBadge(habit, day)),
+      whoChips(doneIds, habit, day),
     ),
     btn,
   );
@@ -761,8 +834,11 @@ async function toggleCheck(habit, day, mine) {
       } else {
         const row = await api.addCheck({ family_id: state.family.id, habit_id: habit.id, member_id: state.me.id, day });
         state.data.checks.push(row);
+        state.justChecked = key; // 방금 누른 버튼만 한 번 튀게
+        setTimeout(() => { if (state.justChecked === key) state.justChecked = null; }, 600);
       }
     });
+    invalidateStreaks();
   } catch (e) {
     if (e?.code === '23505') refreshSoon();
   } finally {
@@ -777,8 +853,8 @@ function exerciseRow(habit, day, isFuture) {
   return h('div', { class: 'row habit-row column' },
     h('div', { class: 'habit-top' },
       h('div', { class: 'habit-main' },
-        h('div', { class: 'habit-name' }, habitIcon(habit), habit.name),
-        whoChips(doneIds),
+        h('div', { class: 'habit-name' }, habitIcon(habit), habit.name, streakBadge(habit, day)),
+        whoChips(doneIds, habit, day),
       ),
       h('button', {
         class: 'btn small primary', type: 'button', disabled: isFuture || !state.online,
@@ -856,6 +932,7 @@ function workoutSheet(existing, day) {
         const saved = await saving(() => api.saveWorkout(existing ? row : { ...row, family_id: state.family.id, member_id: state.me.id }, existing?.id), { success: existing ? '수정했어요.' : '운동을 기록했어요.' });
         state.data.workouts = state.data.workouts.filter((w) => w.id !== saved.id);
         if (D.monthOf(saved.day) === state.loadedMonth) state.data.workouts.push(saved);
+        invalidateStreaks();
         sheet.close();
         render();
       } catch (ex) { err.textContent = friendlyError(ex); busy(saveBtn, false); }
@@ -875,6 +952,7 @@ function workoutSheet(existing, day) {
       try {
         await saving(() => api.deleteWorkout(existing.id), { success: '삭제했어요.' });
         state.data.workouts = state.data.workouts.filter((w) => w.id !== existing.id);
+        invalidateStreaks();
         sheet.close();
         render();
       } catch { /* 토스트로 안내됨 */ }

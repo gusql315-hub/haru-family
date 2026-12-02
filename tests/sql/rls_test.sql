@@ -54,6 +54,20 @@ select t.ok((select icon from public.habits where kind = 'bible') = 'book', 'A: 
 update public.habits set icon = 'bible' where kind = 'bible';
 select t.fails(format($$insert into public.habits (family_id, name, kind) values (%L, '운동2', 'exercise')$$, :'fam1'), 'A: 기본 종류 항목 추가 불가');
 select t.fails(format($$insert into public.checks (family_id, habit_id, member_id, day) values (%L, (select id from public.habits where kind='exercise'), %L, '2026-12-01')$$, :'fam1', :'mem_a'), 'A: 운동 항목에는 체크 대신 운동 기록 사용');
+-- 연속 기록: 11/28은 쉬고 11/29~12/01 성경 읽기, 운동은 12/01 두 번
+insert into public.checks (family_id, habit_id, member_id, day) values
+  (:'fam1', :'bible1', :'mem_a', '2026-11-26'), (:'fam1', :'bible1', :'mem_a', '2026-11-27'),
+  (:'fam1', :'bible1', :'mem_a', '2026-11-29'), (:'fam1', :'bible1', :'mem_a', '2026-11-30');
+insert into public.workouts (family_id, member_id, day, activity) values (:'fam1', :'mem_a', '2026-12-01', '스트레칭');
+select t.ok((select streak from public.family_streaks('2026-12-01') where habit_id = :'bible1') = 3
+        and (select done_on_day from public.family_streaks('2026-12-01') where habit_id = :'bible1'), '연속: 쉬는 날 다음부터 3일째(당일 포함)');
+select t.ok((select streak from public.family_streaks('2026-12-01') f join public.habits h on h.id = f.habit_id where h.kind = 'exercise') = 1, '연속: 하루 여러 번 운동해도 1일로 셈');
+select t.ok((select streak from public.family_streaks('2026-12-02') where habit_id = :'bible1') = 3
+        and not (select done_on_day from public.family_streaks('2026-12-02') where habit_id = :'bible1'), '연속: 다음 날 아직 안 했으면 이어 가는 중으로 표시');
+select t.ok(not exists (select 1 from public.family_streaks('2026-12-03') where habit_id = :'bible1'), '연속: 하루 빠지면 끊김');
+select t.ok((select streak from public.family_streaks('2026-11-27') where habit_id = :'bible1') = 2, '연속: 지난 날짜 기준으로도 계산');
+delete from public.checks where member_id = :'mem_a' and day < '2026-12-01';
+delete from public.workouts where activity = '스트레칭';
 reset role;
 
 -- ── B: 다른 가족 ───────────────────────────────────────────
@@ -66,6 +80,7 @@ select t.ok((select count(*) from public.checks) = 0, 'B: 가족1 체크 기록 
 select t.ok((select count(*) from public.workouts) = 0, 'B: 가족1 운동 기록 안 보임');
 select t.ok((select count(*) from public.members) = 1, 'B: 가족1 구성원 안 보임');
 select t.ok((select count(*) from public.messages) = 0, 'B: 가족1 한마디 안 보임');
+select t.ok(not exists (select 1 from public.family_streaks('2026-12-01')), 'B: 가족1의 연속 기록 안 보임');
 select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', 'x')$$, :'fam1', :'mem_a'), 'B: 가족1에 한마디 쓰기 불가');
 update public.messages set body = '해킹' where family_id = :'fam1';
 select t.ok((select count(*) from public.habits) = 2, 'B: 가족1 항목 안 보임');
@@ -243,6 +258,7 @@ set role anon;
 select set_config('request.jwt.claim.sub', '', false);
 select t.fails($$select * from public.checks$$, 'anon: 기록 읽기 불가');
 select t.fails($$select public.join_family('X', 'x', '#000000')$$, 'anon: RPC 실행 불가');
+select t.fails($$select * from public.family_streaks('2026-12-01')$$, 'anon: 연속 기록 조회 불가');
 reset role;
 
 -- ── 관리자 나가기 → 권한 승계 ──────────────────────────────

@@ -19,13 +19,16 @@ export async function signInAnonymously() {
 export async function loadBase(userId) {
   const me = check(await sb.from('members').select('*').eq('user_id', userId).maybeSingle());
   if (!me) return { me: null };
-  const [family, members, habits, hasPassword] = await Promise.all([
+  const [family, members, habits, pw] = await Promise.all([
     sb.from('families').select('*').eq('id', me.family_id).single().then(check),
     sb.from('members').select('*').order('created_at').then(check),
     sb.from('habits').select('*').order('sort_order').order('created_at').then(check),
-    sb.rpc('has_password').then(check),
+    sb.rpc('password_status').then(check),
   ]);
-  return { me, family, members, habits, hasPassword };
+  return {
+    me, family, members, habits,
+    hasPassword: Boolean(pw?.has_password), mustChangePw: Boolean(pw?.must_change), pwResetAt: pw?.reset_at || null,
+  };
 }
 
 export async function createFamily(familyName, displayName, color) {
@@ -45,6 +48,9 @@ export async function setMyPassword(password) {
 }
 export async function loginMember(code, name, password) {
   return check(await sb.rpc('login_member', { p_code: code, p_name: name, p_password: password }));
+}
+export async function adminResetPassword(memberId) {
+  return check(await sb.rpc('admin_reset_password', { p_member_id: memberId }));
 }
 export async function removeMember(memberId) {
   return check(await sb.rpc('remove_member', { p_member_id: memberId }));

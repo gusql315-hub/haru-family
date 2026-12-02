@@ -34,7 +34,10 @@ async function newPage({ mobile = true, config = fakeConfig, seed = null, sw = '
     deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile, locale: 'ko-KR', timezoneId: 'Asia/Seoul',
     serviceWorkers: sw,
   });
-  await ctx.route('https://cdn.jsdelivr.net/**', (r) => r.fulfill({ contentType: 'text/javascript', body: mock }));
+  // supabase-js는 메모리 백엔드로 바꾸고, 글꼴 CSS는 빈 파일로(테스트는 외부 네트워크 없이)
+  await ctx.route('https://cdn.jsdelivr.net/**', (r) => (r.request().url().includes('supabase-js')
+    ? r.fulfill({ contentType: 'text/javascript', body: mock })
+    : r.fulfill({ contentType: 'text/css', body: '' })));
   await ctx.route('**/js/config.js', (r) => r.fulfill({ contentType: 'text/javascript', body: config }));
   if (seed) await ctx.addInitScript((s) => { window.__MOCK_SEED__ = s; }, seed);
   const page = await ctx.newPage();
@@ -454,13 +457,52 @@ try {
     await ctx.close();
   }
 
+  // 8) 오늘 요약·가족 모두 완료·🔥 연속 기록
+  {
+    const seed = seedFamily();
+    const t = new Date().toISOString();
+    const back = (n) => { const d = new Date(`${seoulToday}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+    seed.checks = [
+      ...[0, 1, 2, 3].map((n) => ({ id: `cm${n}`, family_id: 'fam-1', habit_id: 'h-bible', member_id: 'm-mom', day: back(n), note: null, created_at: t })),
+      ...[0, 1].map((n) => ({ id: `cs${n}`, family_id: 'fam-1', habit_id: 'h-bible', member_id: 'm-sis', day: back(n), note: null, created_at: t })),
+      { id: 'cd0', family_id: 'fam-1', habit_id: 'h-bible', member_id: 'm-dad', day: back(0), note: null, created_at: t },
+      ...[1, 2].map((n) => ({ id: `cw${n}`, family_id: 'fam-1', habit_id: 'h-water', member_id: 'm-mom', day: back(n), note: null, created_at: t })),
+    ];
+    seed.workouts = [];
+    seed.passwords = [{ member_id: 'm-mom', pw: '엄마1234' }];
+    const { ctx, page, errors } = await newPage({ seed });
+    await page.goto(`${BASE}#/today`);
+    await page.getByText('오늘 우리 가족 모두 성경 읽기 완료!').waitFor();
+    ok(true, '가족 모두 완료: 축하 표시');
+    ok(await page.locator('.summary-text').innerText() === '오늘 나는 3개 중 1개 했어요', '요약: 오늘 내 진행 상황');
+    await page.locator('.streak').first().waitFor();
+    const bibleRow = page.locator('.habit-row', { hasText: '성경 읽기' });
+    ok((await bibleRow.locator('.streak').innerText()).includes('연속 4일째'), '연속: 내 성경 읽기 🔥 연속 4일째');
+    ok((await bibleRow.locator('.who-chip', { hasText: '동생' }).innerText()).includes('🔥2'), '연속: 동생 칩에 🔥2');
+    ok(await bibleRow.locator('.who-chip', { hasText: '아빠' }).locator('.who-streak').count() === 0, '연속: 하루만 한 사람은 불꽃 없음');
+    const waterRow = page.locator('.habit-row', { hasText: '물 마시기' });
+    ok((await waterRow.locator('.streak.waiting').innerText()).includes('2일 연속 중'), '연속: 아직 안 했으면 이어 가는 중 표시');
+    const sectionOrder = await page.locator('.section-title').allInnerTexts();
+    ok(sectionOrder.indexOf('기록') < sectionOrder.indexOf('가족에게 한마디'), '오늘 화면: 기록이 한마디보다 위');
+    const border = await page.getByRole('button', { name: '물 마시기 완료로 표시' }).evaluate((el) => getComputedStyle(el).borderTopColor);
+    ok(!/rgba?\(0, 0, 0/.test(border), `빈 체크 버튼이 내 색 테두리 (${border})`);
+    await shot(page, '50-today-streak');
+    await page.getByRole('button', { name: '물 마시기 완료로 표시' }).click();
+    await page.getByRole('button', { name: '물 마시기 완료 취소' }).waitFor();
+    await page.locator('.habit-row', { hasText: '물 마시기' }).getByText('연속 3일째').waitFor();
+    ok(true, '연속: 체크하면 바로 3일째로 바뀜');
+    ok(await page.locator('.summary-text').innerText() === '오늘 나는 3개 중 2개 했어요', '요약: 체크하면 바로 반영');
+    ok(!errors.length, `연속: 콘솔 오류 없음 ${errors.join(' | ')}`);
+    await ctx.close();
+  }
+
   // 5) PWA: 서비스 워커 등록과 manifest
   {
     const { ctx, page } = await newPage({ sw: 'allow', config: emptyConfig });
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v7')).keys()).length);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v8')).keys()).length);
     ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');

@@ -391,13 +391,76 @@ try {
     await ctx.close();
   }
 
+  // 7) 관리자 비밀번호 초기화 → 임시 비밀번호로 새 휴대폰 로그인 → 새 비밀번호 정하기
+  {
+    const seed = seedFamily();
+    seed.passwords = [{ member_id: 'm-mom', pw: '엄마1234' }, { member_id: 'm-sis', pw: '잊어버린비번' }];
+    const { ctx, page, errors } = await newPage({ seed });
+    await page.goto(`${BASE}#/family`);
+    const appSrc = await (await fetch(`${BASE}js/app.js`)).text();
+    ok(appSrc.includes('이름과 비밀번호를 정하면') && !appSrc.includes('이름만 입력'), '초대 안내: 비밀번호까지 안내');
+    await page.getByRole('button', { name: /동생/ }).click();
+    await page.getByRole('button', { name: '비밀번호 초기화' }).click();
+    await page.getByRole('dialog', { name: '비밀번호 초기화' }).getByRole('button', { name: '초기화' }).click();
+    const codeEl = page.locator('.temp-code');
+    await codeEl.waitFor();
+    const temp = (await codeEl.textContent()).trim();
+    ok(/^[0-9]{6}$/.test(temp), `초기화: 6자리 임시 비밀번호 표시 (${temp})`);
+    await page.waitForTimeout(450);
+    ok(await page.locator('.sheet').count() === 1, '초기화: 임시 비밀번호 창 하나만 열림');
+    await shot(page, '40-temp-password');
+    await page.getByRole('button', { name: '알려 줬어요' }).click();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+
+    // 동생이 원래 쓰던 휴대폰: 초기화 안내가 보임
+    await page.evaluate(() => {
+      const db = JSON.parse(localStorage.getItem('mock-db'));
+      db.session = { user: { id: 'u-sis' } };
+      localStorage.setItem('mock-db', JSON.stringify(db));
+    });
+    await page.goto(`${BASE}#/today`);
+    await page.reload();
+    await page.getByText('관리자가').first().waitFor();
+    ok(await page.getByText('내 비밀번호를 초기화했어요').isVisible(), '당사자: 관리자가 초기화했다는 안내');
+    await shot(page, '41-reset-notice');
+
+    // 동생의 새 휴대폰: 임시 비밀번호로 로그인 → 바로 새 비밀번호 정하기
+    await page.evaluate(() => {
+      const db = JSON.parse(localStorage.getItem('mock-db'));
+      const user = { id: 'u-sis-new', is_anonymous: true };
+      db.users.push(user);
+      db.session = { user };
+      localStorage.setItem('mock-db', JSON.stringify(db));
+    });
+    await page.goto(`${BASE}#/join?code=K7PM3XQA`);
+    await page.reload();
+    await page.getByRole('button', { name: '이미 가족이에요? 로그인' }).click();
+    await page.getByLabel('내 이름').fill('동생');
+    await page.getByLabel('비밀번호').fill('잊어버린비번');
+    await page.getByRole('button', { name: '들어가기' }).click();
+    await page.getByText('이름이나 비밀번호가 맞지 않아요').waitFor();
+    ok(true, '로그인: 초기화 전 비밀번호는 거부');
+    await page.getByLabel('비밀번호').fill(temp);
+    await page.getByRole('button', { name: '들어가기' }).click();
+    await page.getByRole('dialog', { name: '새 비밀번호 정하기' }).waitFor();
+    ok(true, '로그인: 임시 비밀번호로 들어오면 새 비밀번호 정하기가 바로 열림');
+    await page.waitForTimeout(350);
+    await shot(page, '42-must-change');
+    await page.getByRole('textbox', { name: '새 비밀번호' }).fill('동생새비번');
+    await page.getByRole('button', { name: '저장' }).click();
+    await page.locator('.sheet-backdrop').waitFor({ state: 'detached' });
+    ok(await page.locator('.pw-reminder').count() === 0, '새 비밀번호를 정하면 안내가 사라짐');
+    ok(!errors.length, `초기화: 콘솔 오류 없음 ${errors.join(' | ')}`);
+    await ctx.close();
+  }
+
   // 5) PWA: 서비스 워커 등록과 manifest
   {
     const { ctx, page } = await newPage({ sw: 'allow', config: emptyConfig });
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v6')).keys()).length);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v7')).keys()).length);
     ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');

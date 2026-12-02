@@ -20,6 +20,8 @@ const state = {
   members: [],
   habits: [],
   hasPassword: true,       // 내 비밀번호를 정했는지
+  mustChangePw: false,     // 관리자가 초기화해서 새 비밀번호를 정해야 하는지
+  pwResetAt: null,
   movedAway: false,        // 다른 기기에서 로그인해 이 기기에서 빠졌는지
   data: { checks: [], workouts: [], messages: [] },
   loadedMonth: null,
@@ -137,7 +139,7 @@ async function startAnonymous() {
 function resetFamily() {
   if (state.channel) { api.client().removeChannel(state.channel); state.channel = null; }
   Object.assign(state, {
-    me: null, family: null, members: [], habits: [], hasPassword: true, data: { checks: [], workouts: [], messages: [] },
+    me: null, family: null, members: [], habits: [], hasPassword: true, mustChangePw: false, pwResetAt: null, data: { checks: [], workouts: [], messages: [] },
     loadedMonth: null, monthLoading: null, monthError: null, realtime: 'off',
   });
 }
@@ -414,6 +416,7 @@ function onboardingView() {
               wrong_login: '이름이나 비밀번호가 맞지 않아요.',
               no_password: `'${nm}'님은 아직 비밀번호를 정하지 않았어요. 원래 쓰던 휴대폰의 가족 탭 → 설정에서 비밀번호를 먼저 정해 주세요.`,
               locked: '비밀번호를 여러 번 틀려서 15분 동안 잠겼어요. 잠시 뒤에 다시 시도해 주세요.',
+              temp_expired: '임시 비밀번호는 24시간이 지나 쓸 수 없어요. 관리자에게 다시 초기화해 달라고 해 주세요.',
               too_many_attempts: '시도가 너무 많아요. 10분 뒤에 다시 시도해 주세요.',
               already_in_family: '이 기기는 이미 가족 공간에 참여하고 있어요.',
             }[res.error] || '들어가지 못했어요.';
@@ -422,7 +425,8 @@ function onboardingView() {
           }
           storage.del(INVITE_KEY);
           await afterLogin();
-          toast(`${state.me?.display_name || nm}님, 어서 오세요. 예전 기록을 그대로 쓸 수 있어요.`);
+          if (state.mustChangePw) passwordSheet();
+          else toast(`${state.me?.display_name || nm}님, 어서 오세요. 예전 기록을 그대로 쓸 수 있어요.`);
         } catch (ex) {
           err.textContent = friendlyError(ex);
           busy(btn, false);
@@ -597,7 +601,10 @@ function todayView() {
 
   return h('div', null,
     head,
-    !state.hasPassword ? h('div', { class: 'note warn pw-reminder' },
+    state.mustChangePw ? h('div', { class: 'note warn pw-reminder', role: 'status' },
+      h('p', null, `관리자가 ${state.pwResetAt ? D.fmtShort(D.toISO(new Date(state.pwResetAt))) + '에 ' : ''}내 비밀번호를 초기화했어요. 새 비밀번호를 정해 주세요. 본인이 부탁한 게 아니라면 관리자에게 물어보세요.`),
+      h('button', { class: 'btn small primary', type: 'button', disabled: !state.online, onclick: passwordSheet }, '새 비밀번호 정하기'),
+    ) : !state.hasPassword ? h('div', { class: 'note warn pw-reminder' },
       h('p', null, '비밀번호를 정해 두면 휴대폰을 바꿔도 이름과 비밀번호로 내 기록에 다시 들어올 수 있어요.'),
       h('button', { class: 'btn small primary', type: 'button', disabled: !state.online, onclick: passwordSheet }, '비밀번호 정하기'),
     ) : null,
@@ -1073,7 +1080,7 @@ function familyView() {
       h('h2', { class: 'section-title' }, '가족 초대'),
       h('div', { class: 'group' },
         h('div', { class: 'invite' },
-          h('p', { class: 'hint' }, '이 링크를 가족에게 보내 주세요. 링크를 열고 이름만 적으면 이 공간에 참여해요.'),
+          h('p', { class: 'hint' }, '이 링크를 가족에게 보내 주세요. 링크를 열고 이름과 비밀번호를 정하면 이 공간에 참여해요.'),
           h('p', { class: 'invite-code', 'aria-label': `초대 코드 ${code.split('').join(' ')}` }, `${code.slice(0, 4)} ${code.slice(4)}`),
           h('div', { class: 'btn-row' },
             h('button', { class: 'btn secondary', type: 'button', onclick: () => copyText(inviteLink(code), '초대 링크를 복사했어요.') }, '링크 복사'),
@@ -1117,7 +1124,7 @@ function familyView() {
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '설정'),
       h('div', { class: 'group' },
-        row('비밀번호', state.hasPassword ? '설정됨' : '아직 없음', passwordSheet, { needsOnline: true }),
+        row('비밀번호', state.mustChangePw ? '새로 정해 주세요' : state.hasPassword ? '설정됨' : '아직 없음', passwordSheet, { needsOnline: true }),
         owner ? row('가족 이름 바꾸기', null, familyNameSheet, { needsOnline: true }) : null,
         row('가족 공간 나가기', null, leaveFlow, { danger: true, needsOnline: true }),
       ),
@@ -1141,7 +1148,7 @@ function passwordSheet() {
   const pw = passwordInput('new-password');
   const err = h('p', { class: 'form-error', role: 'alert' });
   const btn = h('button', { class: 'btn primary wide', type: 'submit' }, '저장');
-  const sheet = openSheet(state.hasPassword ? '비밀번호 바꾸기' : '비밀번호 정하기', h('form', {
+  const sheet = openSheet(state.mustChangePw ? '새 비밀번호 정하기' : state.hasPassword ? '비밀번호 바꾸기' : '비밀번호 정하기', h('form', {
     class: 'stack',
     onsubmit: async (e) => {
       e.preventDefault();
@@ -1151,11 +1158,14 @@ function passwordSheet() {
       try {
         await saving(() => api.setMyPassword(pw.input.value), { success: '비밀번호를 저장했어요.' });
         state.hasPassword = true;
+        state.mustChangePw = false;
+        state.pwResetAt = null;
         sheet.close();
         render();
       } catch (ex) { err.textContent = friendlyError(ex); busy(btn, false); }
     },
   },
+  state.mustChangePw ? h('p', { class: 'note warn' }, '관리자가 비밀번호를 초기화했어요. 임시 비밀번호 대신 나만 아는 새 비밀번호를 정해 주세요.') : null,
   h('p', { class: 'sheet-text' }, `휴대폰을 바꾸면 초대 코드, 이름(${state.me.display_name}), 이 비밀번호로 다시 들어올 수 있어요. 가족에게도 알려 주지 마세요.`),
   pwField('새 비밀번호', pw, `${PW_MIN}자 이상. 숫자만 써도 돼요.`),
   err, btn));
@@ -1192,19 +1202,57 @@ function profileSheet() {
 
 function memberSheet(m) {
   const sheet = openSheet(m.display_name, h('div', { class: 'stack' },
-    h('p', { class: 'sheet-text' }, `${m.display_name}님을 가족 공간에서 내보내면 그동안의 기록도 함께 삭제돼요.`),
-    h('button', {
-      class: 'btn danger wide', type: 'button',
-      onclick: async () => {
-        const ok = await confirmSheet({ title: '구성원 내보내기', message: `${m.display_name}님과 기록을 삭제할까요? 되돌릴 수 없어요.`, confirm: '내보내기', danger: true });
-        if (!ok) return;
-        try {
-          await saving(() => api.removeMember(m.id), { success: '내보냈어요.' });
-          sheet.close();
-          refreshSoon(true);
-        } catch { /* 토스트 */ }
-      },
-    }, '가족 공간에서 내보내기'),
+    h('section', { class: 'stack member-block' },
+      h('h3', { class: 'block-title' }, '비밀번호 초기화'),
+      h('p', { class: 'sheet-text' }, `${m.display_name}님이 비밀번호를 잊었고 예전 휴대폰도 없을 때 써요. 6자리 임시 비밀번호가 만들어지고, ${m.display_name}님은 그 번호로 들어와 새 비밀번호를 정하게 돼요.`),
+      h('button', {
+        class: 'btn secondary wide', type: 'button', disabled: !state.online,
+        onclick: async () => {
+          const ok = await confirmSheet({
+            title: '비밀번호 초기화',
+            message: `${m.display_name}님의 지금 비밀번호는 더 이상 쓸 수 없게 돼요. ${m.display_name}님 화면에도 "관리자가 비밀번호를 초기화했어요"라고 표시돼요. 초기화할까요?`,
+            confirm: '초기화',
+          });
+          if (!ok) return;
+          try {
+            const code = await saving(() => api.adminResetPassword(m.id));
+            sheet.close();
+            tempPasswordSheet(m, code);
+          } catch { /* 토스트 */ }
+        },
+      }, '비밀번호 초기화'),
+    ),
+    h('section', { class: 'stack member-block' },
+      h('h3', { class: 'block-title' }, '내보내기'),
+      h('p', { class: 'sheet-text' }, `${m.display_name}님을 가족 공간에서 내보내면 그동안의 기록도 함께 삭제돼요.`),
+      h('button', {
+        class: 'btn danger wide', type: 'button',
+        onclick: async () => {
+          const ok = await confirmSheet({ title: '구성원 내보내기', message: `${m.display_name}님과 기록을 삭제할까요? 되돌릴 수 없어요.`, confirm: '내보내기', danger: true });
+          if (!ok) return;
+          try {
+            await saving(() => api.removeMember(m.id), { success: '내보냈어요.' });
+            sheet.close();
+            refreshSoon(true);
+          } catch { /* 토스트 */ }
+        },
+      }, '가족 공간에서 내보내기'),
+    ),
+  ));
+}
+
+function tempPasswordSheet(m, code) {
+  const sheet = openSheet('임시 비밀번호', h('div', { class: 'stack' },
+    h('p', { class: 'sheet-text' }, `${m.display_name}님에게 이 번호를 직접 알려 주세요.`),
+    h('p', { class: 'invite-code temp-code', 'aria-label': `임시 비밀번호 ${code.split('').join(' ')}` }, code),
+    h('button', { class: 'btn secondary wide', type: 'button', onclick: () => copyText(code, '임시 비밀번호를 복사했어요.') }, '복사'),
+    h('ol', { class: 'steps' },
+      h('li', null, `${m.display_name}님이 새 휴대폰에서 앱을 열고 "이미 가족이에요? 로그인"을 눌러요.`),
+      h('li', null, `초대 코드, 이름(${m.display_name}), 이 임시 비밀번호를 넣어요.`),
+      h('li', null, '들어오면 바로 새 비밀번호를 정하게 돼요.'),
+    ),
+    h('p', { class: 'note warn' }, '24시간 안에만 쓸 수 있어요. 이 창을 닫으면 번호를 다시 볼 수 없으니, 잊었다면 한 번 더 초기화하면 돼요.'),
+    h('button', { class: 'btn primary wide', type: 'button', onclick: () => sheet.close() }, '알려 줬어요'),
   ));
 }
 

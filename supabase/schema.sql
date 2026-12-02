@@ -735,3 +735,34 @@ begin
     perform cron.schedule('haru-cleanup-empty-anon-users', '17 19 * * *', 'select public.cleanup_empty_anonymous_users()');
   end if;
 end $$;
+
+-- ---------------------------------------------------------------------
+-- 13. 연속 기록(🔥)
+--     구성원·항목별로 p_day까지 며칠 연속 했는지 돌려줍니다. 우리 가족 기록만 계산합니다.
+--     그날 아직 안 했더라도 전날까지 이어진 기록은 돌려주고(done_on_day = false), 끊긴 기록은 돌려주지 않습니다.
+-- ---------------------------------------------------------------------
+create or replace function public.family_streaks(p_day date)
+returns table (member_id uuid, habit_id uuid, streak integer, done_on_day boolean)
+language sql stable security definer set search_path = '' as $$
+  with fam as (select public.my_family_id() as fid),
+  done as (
+    select c.member_id as mid, c.habit_id as hid, c.day as d
+      from public.checks c join fam on c.family_id = fam.fid
+     where c.day <= p_day
+    union
+    select w.member_id, h.id, w.day
+      from public.workouts w
+      join fam on w.family_id = fam.fid
+      join public.habits h on h.family_id = w.family_id and h.kind = 'exercise'
+     where w.day <= p_day
+  ),
+  numbered as (
+    select mid, hid, d, d - (row_number() over (partition by mid, hid order by d))::int as grp from done
+  ),
+  runs as (
+    select mid, hid, max(d) as last_day, count(*)::int as len from numbered group by mid, hid, grp
+  )
+  select r.mid, r.hid, r.len, r.last_day = p_day from runs r where r.last_day >= p_day - 1
+$$;
+revoke execute on function public.family_streaks(date) from public, anon;
+grant execute on function public.family_streaks(date) to authenticated;

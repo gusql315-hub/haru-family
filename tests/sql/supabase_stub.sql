@@ -4,7 +4,8 @@ create role anon nologin;
 create role authenticated nologin;
 
 create schema auth;
-create table auth.users (id uuid primary key, email text);
+create table auth.users (id uuid primary key, email text, is_anonymous boolean not null default false,
+  created_at timestamptz not null default now(), last_sign_in_at timestamptz);
 grant usage on schema auth to anon, authenticated;
 
 create function auth.uid() returns uuid language sql stable as $$

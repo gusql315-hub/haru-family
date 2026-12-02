@@ -80,24 +80,6 @@ create table public.workouts (
 );
 create index workouts_family_day on public.workouts (family_id, day);
 
--- 날짜별 성경 구절. 가족이 직접 등록하거나 CSV로 가져온 구절만 표시합니다.
-create table public.verses (
-  id           uuid primary key default gen_random_uuid(),
-  family_id    uuid not null references public.families(id) on delete cascade,
-  day          date not null,
-  book         text not null check (char_length(btrim(book)) between 1 and 30),
-  chapter      integer not null check (chapter between 1 and 150),
-  verse_start  integer not null check (verse_start between 1 and 176),
-  verse_end    integer check (verse_end is null or verse_end >= verse_start),
-  body         text not null check (char_length(btrim(body)) between 1 and 2000),
-  translation  text not null check (char_length(btrim(translation)) between 1 and 60),
-  source       text not null check (char_length(btrim(source)) between 1 and 200),
-  created_by   uuid references public.members(id) on delete set null,
-  created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now(),
-  unique (family_id, day)
-);
-
 -- 초대 코드 무차별 대입 방지용 시도 기록
 create table public.invite_attempts (
   id          bigint generated always as identity primary key,
@@ -155,16 +137,6 @@ end $$;
 
 create trigger checks_touch   before update on public.checks   for each row execute function public.touch_updated_at();
 create trigger workouts_touch before update on public.workouts for each row execute function public.touch_updated_at();
-create trigger verses_touch   before update on public.verses   for each row execute function public.touch_updated_at();
-
--- 구절 등록자는 항상 현재 사용자로 기록
-create or replace function public.verses_set_creator()
-returns trigger language plpgsql set search_path = '' as $$
-begin
-  new.created_by := public.my_member_id();
-  return new;
-end $$;
-create trigger verses_creator before insert on public.verses for each row execute function public.verses_set_creator();
 
 -- ---------------------------------------------------------------------
 -- 3. RPC: 가족 만들기 / 참여 / 초대 코드 재발급 / 나가기 / 내보내기
@@ -280,12 +252,11 @@ alter table public.members         enable row level security;
 alter table public.habits          enable row level security;
 alter table public.checks          enable row level security;
 alter table public.workouts        enable row level security;
-alter table public.verses          enable row level security;
 alter table public.invite_attempts enable row level security;
 
 -- Supabase 기본 권한을 걷어내고 필요한 것만 다시 부여
 revoke all on public.families, public.members, public.habits, public.checks,
-              public.workouts, public.verses, public.invite_attempts from anon, authenticated;
+              public.workouts, public.invite_attempts from anon, authenticated;
 
 grant select                              on public.families to authenticated;
 grant update (name)                       on public.families to authenticated;
@@ -305,9 +276,6 @@ grant select, delete                      on public.workouts to authenticated;
 grant insert (family_id, member_id, day, activity, note, duration_min, reps) on public.workouts to authenticated;
 grant update (day, activity, note, duration_min, reps) on public.workouts to authenticated;
 
-grant select, delete                      on public.verses   to authenticated;
-grant insert (family_id, day, book, chapter, verse_start, verse_end, body, translation, source) on public.verses to authenticated;
-grant update (day, book, chapter, verse_start, verse_end, body, translation, source) on public.verses to authenticated;
 -- invite_attempts: 클라이언트 접근 없음
 
 -- families
@@ -360,17 +328,6 @@ create policy workouts_update on public.workouts for update to authenticated
 create policy workouts_delete on public.workouts for delete to authenticated
   using (member_id = public.my_member_id());
 
--- verses: 가족 누구나 등록·수정·삭제
-create policy verses_select on public.verses for select to authenticated
-  using (family_id = public.my_family_id());
-create policy verses_insert on public.verses for insert to authenticated
-  with check (family_id = public.my_family_id());
-create policy verses_update on public.verses for update to authenticated
-  using (family_id = public.my_family_id())
-  with check (family_id = public.my_family_id());
-create policy verses_delete on public.verses for delete to authenticated
-  using (family_id = public.my_family_id());
-
 -- 함수 실행 권한
 revoke execute on function public.my_family_id(), public.my_member_id(), public.i_am_owner(),
   public.new_invite_code(), public.create_family(text, text, text), public.join_family(text, text, text),
@@ -386,7 +343,7 @@ grant execute on function public.my_family_id(), public.my_member_id(), public.i
 --    RLS가 적용되므로 각 사용자는 자기 가족의 변경만 받습니다.
 -- ---------------------------------------------------------------------
 alter publication supabase_realtime add table
-  public.checks, public.workouts, public.verses, public.habits, public.members, public.families;
+  public.checks, public.workouts, public.habits, public.members, public.families;
 
 -- ---------------------------------------------------------------------
 -- 6. 가족에게 한마디 (messages)
@@ -425,7 +382,7 @@ create policy messages_delete on public.messages for delete to authenticated
 alter publication supabase_realtime add table public.messages;
 
 -- ---------------------------------------------------------------------
--- 7. 같은 이름 막기 + 복구 코드 (휴대폰을 바꿔도 이어 쓰기)
+-- 7. 같은 이름 막기
 --    이미 위 1~6을 실행한 프로젝트라면 이 7번 부분만 따로 실행하면 됩니다.
 -- ---------------------------------------------------------------------
 
@@ -469,89 +426,10 @@ begin
   return jsonb_build_object('ok', true, 'family_id', fid);
 end $$;
 
--- 복구 코드: 원문은 저장하지 않고 SHA-256 해시만 보관합니다. 클라이언트는 이 테이블에 접근할 수 없습니다.
-create table public.recovery_codes (
-  member_id   uuid primary key references public.members(id) on delete cascade,
-  code_hash   text not null unique,
-  created_at  timestamptz not null default now()
-);
-alter table public.recovery_codes enable row level security;
-revoke all on public.recovery_codes from anon, authenticated;
-
-create or replace function public.recovery_hash(p_code text)
-returns text language sql immutable set search_path = '' as $$
-  select encode(sha256(convert_to(upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g')), 'UTF8')), 'hex')
-$$;
-
--- 12자리 코드(32자 문자 집합, 60비트). XXXX-XXXX-XXXX 형식으로 돌려줍니다.
-create or replace function public.create_recovery_code()
-returns text language plpgsql volatile security definer set search_path = '' as $$
-declare
-  alphabet constant text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  mid uuid := public.my_member_id();
-  b1 bytea; b2 bytea;
-  raw text := '';
-  idx int[] := array[0,1,2,3,4,5,9,10,11,12,13,14];
-  i int;
-begin
-  if mid is null then raise exception 'not_in_family'; end if;
-  b1 := uuid_send(gen_random_uuid());
-  b2 := uuid_send(gen_random_uuid());
-  for i in 1..12 loop
-    raw := raw || substr(alphabet, (get_byte(case when i <= 6 then b1 else b2 end, idx[i]) % 32) + 1, 1);
-  end loop;
-  insert into public.recovery_codes (member_id, code_hash) values (mid, public.recovery_hash(raw))
-  on conflict (member_id) do update set code_hash = excluded.code_hash, created_at = now();
-  return substr(raw, 1, 4) || '-' || substr(raw, 5, 4) || '-' || substr(raw, 9, 4);
-end $$;
-
--- 내 복구 코드를 만든 시각(없으면 null)
-create or replace function public.recovery_status()
-returns timestamptz language sql stable security definer set search_path = '' as $$
-  select r.created_at from public.recovery_codes r where r.member_id = public.my_member_id()
-$$;
-
--- 새 기기에서 복구 코드로 예전 구성원 자리를 이어받습니다. 예전 기기는 더 이상 이 구성원이 아닙니다.
-create or replace function public.restore_member(p_code text)
-returns jsonb language plpgsql security definer set search_path = '' as $$
-declare
-  uid uuid := auth.uid();
-  mid uuid;
-  fid uuid;
-  recent int;
-begin
-  if uid is null then raise exception 'not_authenticated'; end if;
-  if exists (select 1 from public.members where user_id = uid) then
-    return jsonb_build_object('ok', false, 'error', 'already_in_family');
-  end if;
-
-  select count(*) into recent from public.invite_attempts
-   where user_id = uid and created_at > now() - interval '10 minutes';
-  if recent >= 10 then
-    return jsonb_build_object('ok', false, 'error', 'too_many_attempts');
-  end if;
-  insert into public.invite_attempts (user_id) values (uid);
-
-  select r.member_id into mid from public.recovery_codes r where r.code_hash = public.recovery_hash(p_code);
-  if mid is null then
-    return jsonb_build_object('ok', false, 'error', 'invalid_code');
-  end if;
-
-  update public.members set user_id = uid where id = mid returning family_id into fid;
-  return jsonb_build_object('ok', true, 'family_id', fid);
-end $$;
-
-revoke execute on function public.recovery_hash(text), public.create_recovery_code(),
-  public.recovery_status(), public.restore_member(text) from public, anon;
-revoke execute on function public.recovery_hash(text) from authenticated;
-grant execute on function public.create_recovery_code(), public.recovery_status(), public.restore_member(text)
-  to authenticated;
-
 -- ---------------------------------------------------------------------
 -- 8. 이름 + 비밀번호로 다른 기기에서 들어오기
 --    비밀번호는 bcrypt 해시(pgcrypto)로만 보관합니다. 클라이언트는 이 테이블들에 접근할 수 없습니다.
 --    이미 위 1~7을 실행한 프로젝트라면 이 8번 부분만 따로 실행하면 됩니다.
---    (7번의 복구 코드는 이 방식으로 대체되어 앱에서 쓰지 않습니다.)
 -- ---------------------------------------------------------------------
 create extension if not exists pgcrypto with schema extensions;
 
@@ -692,4 +570,168 @@ begin
     (fid, '운동', 'exercise', 2, 'dumbbell');
 
   return fid;
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 10. 예전 기능 정리
+--     이전 버전에서 쓰던 '오늘의 말씀'(verses)과 '복구 코드'(recovery_codes)를 지웁니다.
+--     새 프로젝트에는 처음부터 없으므로 아무 일도 하지 않습니다.
+-- ---------------------------------------------------------------------
+drop function if exists public.restore_member(text);
+drop function if exists public.create_recovery_code();
+drop function if exists public.recovery_status();
+drop function if exists public.recovery_hash(text);
+drop table if exists public.recovery_codes;
+drop table if exists public.verses;
+drop function if exists public.verses_set_creator();
+
+-- ---------------------------------------------------------------------
+-- 11. 관리자 비밀번호 초기화
+--     관리자가 구성원의 비밀번호를 지우고 6자리 임시 비밀번호(24시간 유효)를 받습니다.
+--     임시 비밀번호로 들어오면 새 비밀번호를 정해야 하고, 그 전까지 당사자 화면에 안내가 보입니다.
+-- ---------------------------------------------------------------------
+alter table public.member_passwords
+  add column must_change boolean not null default false,
+  add column reset_at timestamptz;
+
+create or replace function public.admin_reset_password(p_member_id uuid)
+returns text language plpgsql volatile security definer set search_path = '' as $$
+declare
+  b bytea := uuid_send(gen_random_uuid());
+  pairs int[] := array[0,2,4,9,11,13];  -- uuid v4에서 고정 비트가 없는 바이트 두 개씩
+  code text := '';
+  i int;
+begin
+  if not public.i_am_owner() then raise exception 'owner_only'; end if;
+  if p_member_id = public.my_member_id() then raise exception 'use_own_password'; end if;
+  if not exists (select 1 from public.members where id = p_member_id and family_id = public.my_family_id()) then
+    raise exception 'member_not_found';
+  end if;
+  foreach i in array pairs loop
+    code := code || ((get_byte(b, i) * 256 + get_byte(b, i + 1)) % 10)::text;
+  end loop;
+  insert into public.member_passwords (member_id, pw_hash, must_change, reset_at)
+  values (p_member_id, extensions.crypt(code, extensions.gen_salt('bf', 10)), true, now())
+  on conflict (member_id) do update
+    set pw_hash = excluded.pw_hash, must_change = true, reset_at = now(), updated_at = now();
+  delete from public.login_failures where member_id = p_member_id;
+  return code;
+end $$;
+
+-- 내 비밀번호 상태: 정했는지, 관리자가 초기화해서 새로 정해야 하는지
+create or replace function public.password_status()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'has_password', p.member_id is not null,
+    'must_change', coalesce(p.must_change, false),
+    'reset_at', p.reset_at)
+  from (select public.my_member_id() as mid) me
+  left join public.member_passwords p on p.member_id = me.mid
+$$;
+
+-- 새 비밀번호를 정하면 초기화 표시를 지웁니다(위 8번 set_my_password를 대체).
+create or replace function public.set_my_password(p_password text)
+returns void language plpgsql security definer set search_path = '' as $$
+declare
+  mid uuid := public.my_member_id();
+begin
+  if mid is null then raise exception 'not_in_family'; end if;
+  if p_password is null or char_length(p_password) not between 4 and 64 then
+    raise exception 'password_length';
+  end if;
+  insert into public.member_passwords (member_id, pw_hash)
+  values (mid, extensions.crypt(p_password, extensions.gen_salt('bf', 10)))
+  on conflict (member_id) do update
+    set pw_hash = excluded.pw_hash, must_change = false, reset_at = null, updated_at = now();
+  delete from public.login_failures where member_id = mid;
+end $$;
+
+-- 임시 비밀번호는 24시간만 쓸 수 있습니다(위 8번 login_member를 대체).
+create or replace function public.login_member(p_code text, p_name text, p_password text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := auth.uid();
+  fid uuid;
+  mid uuid;
+  pw public.member_passwords;
+  recent int;
+begin
+  if uid is null then raise exception 'not_authenticated'; end if;
+  if exists (select 1 from public.members where user_id = uid) then
+    return jsonb_build_object('ok', false, 'error', 'already_in_family');
+  end if;
+
+  -- 이 기기의 시도 횟수 제한(초대 코드 시도와 합산)
+  select count(*) into recent from public.invite_attempts
+   where user_id = uid and created_at > now() - interval '10 minutes';
+  if recent >= 10 then
+    return jsonb_build_object('ok', false, 'error', 'too_many_attempts');
+  end if;
+  insert into public.invite_attempts (user_id) values (uid);
+
+  select id into fid from public.families
+   where invite_code = upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'));
+  if fid is null then
+    return jsonb_build_object('ok', false, 'error', 'invalid_code');
+  end if;
+
+  select m.id into mid from public.members m
+   where m.family_id = fid and lower(btrim(m.display_name)) = lower(btrim(coalesce(p_name, '')));
+  if mid is null then
+    return jsonb_build_object('ok', false, 'error', 'wrong_login');
+  end if;
+  select * into pw from public.member_passwords where member_id = mid;
+  if pw.member_id is null then
+    return jsonb_build_object('ok', false, 'error', 'no_password');
+  end if;
+
+  -- 구성원별 잠금: 15분 안에 5번 틀리면 잠시 막음(기기를 바꿔 가며 맞히기 방지)
+  select count(*) into recent from public.login_failures
+   where member_id = mid and created_at > now() - interval '15 minutes';
+  if recent >= 5 then
+    return jsonb_build_object('ok', false, 'error', 'locked');
+  end if;
+
+  if extensions.crypt(coalesce(p_password, ''), pw.pw_hash) <> pw.pw_hash then
+    insert into public.login_failures (member_id) values (mid);
+    return jsonb_build_object('ok', false, 'error', 'wrong_login');
+  end if;
+  if pw.must_change and pw.reset_at < now() - interval '24 hours' then
+    return jsonb_build_object('ok', false, 'error', 'temp_expired');
+  end if;
+
+  delete from public.login_failures where member_id = mid;
+  update public.members set user_id = uid where id = mid;
+  return jsonb_build_object('ok', true, 'family_id', fid, 'must_change', pw.must_change);
+end $$;
+
+revoke execute on function public.admin_reset_password(uuid), public.password_status() from public, anon;
+grant execute on function public.admin_reset_password(uuid), public.password_status() to authenticated;
+
+-- ---------------------------------------------------------------------
+-- 12. 빈 계정 자동 정리
+--     링크만 열고 참여하지 않았거나, 다른 기기로 옮겨 가서 남은 익명 계정은
+--     30일이 지나면 매일 새벽 한 번 지웁니다. 가족 구성원인 계정은 절대 지우지 않습니다.
+-- ---------------------------------------------------------------------
+create or replace function public.cleanup_empty_anonymous_users()
+returns integer language plpgsql security definer set search_path = '' as $$
+declare
+  n int;
+begin
+  delete from auth.users u
+   where u.is_anonymous
+     and coalesce(u.last_sign_in_at, u.created_at) < now() - interval '30 days'
+     and not exists (select 1 from public.members m where m.user_id = u.id);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.cleanup_empty_anonymous_users() from public, anon, authenticated;
+
+-- pg_cron이 있는 곳(Supabase)에서만 예약합니다. 한국 시간 새벽 4시 17분(UTC 19:17).
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_cron') then
+    create extension if not exists pg_cron;
+    perform cron.schedule('haru-cleanup-empty-anon-users', '17 19 * * *', 'select public.cleanup_empty_anonymous_users()');
+  end if;
 end $$;

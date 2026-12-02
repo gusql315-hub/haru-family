@@ -387,8 +387,8 @@ try {
     await shot(page, '32-login');
     await page.getByRole('button', { name: '들어가기' }).click();
     await page.getByRole('heading', { name: '가족에게 한마디' }).waitFor();
-    ok(await page.getByText('우리집').first().isVisible(), '로그인: 예전 가족 공간으로 돌아옴');
     await page.goto(`${BASE}#/family`);
+    ok(await page.getByRole('heading', { name: '우리집' }).isVisible(), '로그인: 예전 가족 공간으로 돌아옴');
     ok(await page.getByRole('button', { name: /엄마.*나/ }).isVisible(), '로그인: 예전 이름(엄마)으로 인식');
     ok(!errors.length, `로그인: 콘솔 오류 없음 ${errors.join(' | ')}`);
     await ctx.close();
@@ -502,7 +502,7 @@ try {
     await page.goto(BASE);
     const reg = await page.evaluate(async () => { const r = await navigator.serviceWorker.ready; return Boolean(r.active); });
     ok(reg, 'PWA: 서비스 워커 활성');
-    const cached = await page.evaluate(async () => (await (await caches.open('haru-v8')).keys()).length);
+    const cached = await page.evaluate(async () => (await (await caches.open('haru-v9')).keys()).length);
     ok(cached >= 15, `PWA: 앱 파일 ${cached}개 캐시`);
     const manifest = await (await page.request.get(`${BASE}manifest.webmanifest`)).json();
     ok(manifest.display === 'standalone' && manifest.icons.length === 3, 'PWA: manifest 유효');

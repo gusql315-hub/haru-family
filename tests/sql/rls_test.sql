@@ -44,9 +44,6 @@ select public.my_member_id() as mem_a \gset
 
 insert into public.checks (family_id, habit_id, member_id, day) values (:'fam1', :'bible1', :'mem_a', '2026-12-01');
 insert into public.workouts (family_id, member_id, day, activity, duration_min) values (:'fam1', :'mem_a', '2026-12-01', '걷기', 30);
-insert into public.verses (family_id, day, book, chapter, verse_start, body, translation, source)
-  values (:'fam1', '2026-12-01', '시편', 23, 1, '(테스트용 본문)', '테스트 번역', '테스트 출처');
-select t.ok((select created_by from public.verses) = :'mem_a'::uuid, 'A: 구절 등록자 자동 기록');
 insert into public.messages (family_id, member_id, day, body) values (:'fam1', :'mem_a', '2026-12-01', '오늘도 힘내요');
 select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', '   ')$$, :'fam1', :'mem_a'), 'A: 빈 한마디 거부');
 insert into public.habits (family_id, name, kind, icon) values (:'fam1', '물 마시기', 'check', 'water');
@@ -67,14 +64,12 @@ select public.create_family('옆집', '아빠', '#3B82F6') as fam2 \gset
 select t.ok((select count(*) from public.families) = 1 and (select id from public.families) = :'fam2'::uuid, 'B: 자기 가족만 보임');
 select t.ok((select count(*) from public.checks) = 0, 'B: 가족1 체크 기록 안 보임');
 select t.ok((select count(*) from public.workouts) = 0, 'B: 가족1 운동 기록 안 보임');
-select t.ok((select count(*) from public.verses) = 0, 'B: 가족1 구절 안 보임');
 select t.ok((select count(*) from public.members) = 1, 'B: 가족1 구성원 안 보임');
 select t.ok((select count(*) from public.messages) = 0, 'B: 가족1 한마디 안 보임');
 select t.fails(format($$insert into public.messages (family_id, member_id, day, body) values (%L, %L, '2026-12-01', 'x')$$, :'fam1', :'mem_a'), 'B: 가족1에 한마디 쓰기 불가');
 update public.messages set body = '해킹' where family_id = :'fam1';
 select t.ok((select count(*) from public.habits) = 2, 'B: 가족1 항목 안 보임');
 select t.fails(format($$insert into public.checks (family_id, habit_id, member_id, day) values (%L, %L, %L, '2026-12-02')$$, :'fam1', :'bible1', :'mem_a'), 'B: 가족1에 기록 쓰기 불가');
-select t.fails(format($$insert into public.verses (family_id, day, book, chapter, verse_start, body, translation, source) values (%L, '2026-12-03', '요', 1, 1, 'x', 'x', 'x')$$, :'fam1'), 'B: 가족1에 구절 쓰기 불가');
 update public.workouts set activity = '해킹' where family_id = :'fam1';
 delete from public.checks where family_id = :'fam1';
 delete from public.habits where family_id = :'fam1';
@@ -94,7 +89,6 @@ select t.ok((public.join_family('WRONG123', '딸', '#8A63D2')->>'error') = 'inva
 select t.ok((public.join_family(lower(:'code1'), '딸', '#8A63D2')->>'ok')::boolean, 'C: 올바른 코드(소문자 입력)로 참여');
 select t.ok((select count(*) from public.members) = 2, 'C: 가족 구성원 2명 보임');
 select t.ok((select count(*) from public.checks) = 1 and (select count(*) from public.workouts) = 1, 'C: 엄마의 기록이 보임(공유)');
-select t.ok((select count(*) from public.verses) = 1, 'C: 가족 구절 보임');
 select public.my_member_id() as mem_c \gset
 insert into public.checks (family_id, habit_id, member_id, day) values (:'fam1', :'bible1', :'mem_c', '2026-12-01');
 select t.fails(format($$insert into public.checks (family_id, habit_id, member_id, day) values (%L, %L, %L, '2026-12-05')$$, :'fam1', :'bible1', :'mem_a'), 'C: 엄마 이름으로 기록 추가 불가');
@@ -149,32 +143,6 @@ select t.ok((public.join_family(:'code1b', '딸', '#000000')->>'error') = 'name_
 select t.ok((select count(*) from public.members) = 0, 'E: 참여 실패 후 가족이 보이지 않음');
 reset role;
 
--- ── 복구 코드 ─────────────────────────────────────────────
-set role authenticated;
-select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
-select t.ok(public.recovery_status() is null, 'C: 처음에는 복구 코드 없음');
-select public.create_recovery_code() as rc_old \gset
-select public.create_recovery_code() as rc_c \gset
-select t.ok(:'rc_c' ~ '^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$' and :'rc_c' <> :'rc_old', 'C: 복구 코드 12자리 생성·재발급');
-select t.ok(public.recovery_status() is not null, 'C: 복구 코드 상태 확인');
-select t.fails($$select * from public.recovery_codes$$, 'C: 저장된 복구 코드 직접 읽기 불가');
-select t.fails($$select public.recovery_hash('x')$$, 'C: 해시 함수 직접 호출 불가');
-reset role;
-select t.ok((select code_hash from public.recovery_codes) <> replace(:'rc_c', '-', ''), '복구 코드 원문은 저장하지 않음');
-set role authenticated;
-select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
-select t.ok((public.restore_member(:'rc_old')->>'error') = 'invalid_code', 'E: 재발급 전 예전 코드는 무효');
-select t.ok((public.restore_member(lower(replace(:'rc_c', '-', '')))->>'ok')::boolean, 'E: 복구 코드로 딸 자리 이어받기(소문자·하이픈 없이 입력)');
-select t.ok(public.my_member_id() = :'mem_c'::uuid, 'E: 이제 딸 구성원으로 인식');
-select t.ok((select count(*) from public.messages where member_id = :'mem_c') = 1, 'E: 딸의 예전 한마디가 내 기록으로 보임');
-update public.messages set body = '새 기기에서 수정' where member_id = :'mem_c';
-select t.ok((select body from public.messages where member_id = :'mem_c') = '새 기기에서 수정', 'E: 이어받은 기록 수정 가능');
-reset role;
-set role authenticated;
-select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
-select t.ok(public.my_member_id() is null and (select count(*) from public.messages) = 0, 'C(예전 기기): 더 이상 가족 기록에 접근 불가');
-reset role;
-
 -- ── 이름 + 비밀번호로 다른 기기에서 들어오기 ──────────────
 set role authenticated;
 select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
@@ -200,7 +168,7 @@ select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001
 select t.ok(public.my_member_id() = :'mem_a'::uuid, 'A: 다른 기기의 시도에도 엄마 자리는 그대로');
 reset role;
 set role authenticated;
-select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
+select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
 select public.set_my_password('abcd');
 reset role;
 set role authenticated;
@@ -209,8 +177,65 @@ select t.ok((public.login_member(lower(:'code1b'), '딸', 'abcd')->>'ok')::boole
 select t.ok(public.my_member_id() = :'mem_c'::uuid and (select count(*) from public.messages where member_id = :'mem_c') = 1, 'G: 딸의 예전 기록이 내 기록으로 보임');
 reset role;
 set role authenticated;
-select set_config('request.jwt.claim.sub', 'eeeeeeee-0000-4000-8000-000000000005', false);
-select t.ok(public.my_member_id() is null, 'E(예전 기기): 새 기기에서 로그인하면 자리를 잃음');
+select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
+select t.ok(public.my_member_id() is null and (select count(*) from public.messages) = 0, 'C(예전 기기): 새 기기에서 로그인하면 자리를 잃고 기록도 안 보임');
+reset role;
+
+-- ── 관리자 비밀번호 초기화 ───────────────────────────────
+set role authenticated;
+select set_config('request.jwt.claim.sub', '99999999-0000-4000-8000-000000000007', false);
+select t.fails(format($$select public.admin_reset_password(%L)$$, :'mem_a'), 'G(딸): 관리자가 아니면 초기화 불가');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
+select t.fails(format($$select public.admin_reset_password(%L)$$, :'mem_a'), 'A: 관리자 자신은 초기화 대신 직접 변경');
+select t.fails(format($$select public.admin_reset_password(%L)$$, (select id from public.members m where false)), 'A: 없는 구성원 초기화 불가');
+select public.admin_reset_password(:'mem_c') as temp_c \gset
+select t.ok(:'temp_c' ~ '^[0-9]{6}$', 'A: 딸 비밀번호를 6자리 임시 비밀번호로 초기화');
+reset role;
+select t.ok((select must_change from public.member_passwords where member_id = :'mem_c'), '초기화 후 새 비밀번호 필요 표시');
+select t.ok((select pw_hash from public.member_passwords where member_id = :'mem_c') like '$2%', '임시 비밀번호도 해시로만 저장');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '99999999-0000-4000-8000-000000000007', false);
+select t.ok((public.password_status()->>'must_change')::boolean, 'G(딸, 쓰던 기기): 관리자가 초기화했다는 표시가 보임');
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'cccccccc-0000-4000-8000-000000000003', false);
+select t.ok((public.login_member(:'code1b', '딸', 'abcd')->>'error') = 'wrong_login', 'C: 초기화 전 비밀번호는 더 이상 안 됨');
+select t.ok((public.login_member(:'code1b', '딸', :'temp_c')->>'must_change')::boolean, 'C: 임시 비밀번호로 들어오면 새 비밀번호 정하라고 알려 줌');
+select public.set_my_password('새비번99');
+select t.ok(not (public.password_status()->>'must_change')::boolean, 'C: 새 비밀번호를 정하면 표시가 사라짐');
+reset role;
+-- 다른 가족 관리자는 우리 가족 구성원을 초기화할 수 없음
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'bbbbbbbb-0000-4000-8000-000000000002', false);
+select t.fails(format($$select public.admin_reset_password(%L)$$, :'mem_c'), 'B(다른 가족 관리자): 가족1 구성원 초기화 불가');
+reset role;
+-- 임시 비밀번호는 24시간이 지나면 못 씀
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
+select public.admin_reset_password(:'mem_c') as temp_c2 \gset
+reset role;
+update public.member_passwords set reset_at = now() - interval '25 hours' where member_id = :'mem_c';
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'ffffffff-0000-4000-8000-000000000006', false);
+select t.ok((public.login_member(:'code1b', '딸', :'temp_c2')->>'error') = 'temp_expired', 'F: 24시간 지난 임시 비밀번호 거부');
+reset role;
+
+-- ── 빈 익명 계정 자동 정리 ─────────────────────────────────
+insert into auth.users (id, email, is_anonymous, created_at) values
+  ('0e0e0e0e-0000-4000-8000-000000000011', null, true, now() - interval '40 days'),
+  ('0e0e0e0e-0000-4000-8000-000000000012', null, true, now() - interval '3 days'),
+  ('0e0e0e0e-0000-4000-8000-000000000013', 'old@example.com', false, now() - interval '40 days');
+update auth.users set is_anonymous = true, created_at = now() - interval '40 days' where id = 'aaaaaaaa-0000-4000-8000-000000000001';
+select public.cleanup_empty_anonymous_users() as cleaned \gset
+select t.ok(not exists (select 1 from auth.users where id = '0e0e0e0e-0000-4000-8000-000000000011'), '정리: 30일 넘은 빈 익명 계정 삭제');
+select t.ok(exists (select 1 from auth.users where id = '0e0e0e0e-0000-4000-8000-000000000012'), '정리: 최근 계정은 그대로');
+select t.ok(exists (select 1 from auth.users where id = '0e0e0e0e-0000-4000-8000-000000000013'), '정리: 익명이 아닌 계정은 그대로');
+select t.ok(exists (select 1 from auth.users where id = 'aaaaaaaa-0000-4000-8000-000000000001'), '정리: 가족 구성원 계정은 오래돼도 절대 안 지움');
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-0000-4000-8000-000000000001', false);
+select t.fails($$select public.cleanup_empty_anonymous_users()$$, '정리 함수는 앱에서 부를 수 없음');
 reset role;
 
 -- ── anon(로그인 전) 접근 차단 ──────────────────────────────

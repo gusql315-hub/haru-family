@@ -94,10 +94,20 @@ const rpcs = {
   },
   set_my_password({ p_password }) {
     db.passwords = (db.passwords || []).filter((p) => p.member_id !== myMember().id);
-    db.passwords.push({ member_id: myMember().id, pw: p_password });
+    db.passwords.push({ member_id: myMember().id, pw: p_password, must_change: false, reset_at: null });
     return null;
   },
-  has_password() { return (db.passwords || []).some((p) => p.member_id === myMember()?.id); },
+  password_status() {
+    const p = (db.passwords || []).find((x) => x.member_id === myMember()?.id);
+    return { has_password: Boolean(p), must_change: Boolean(p?.must_change), reset_at: p?.reset_at || null };
+  },
+  admin_reset_password({ p_member_id }) {
+    const code = String(Math.floor(Math.random() * 1e6)).padStart(6, '0');
+    db.passwords = (db.passwords || []).filter((p) => p.member_id !== p_member_id);
+    db.passwords.push({ member_id: p_member_id, pw: code, must_change: true, reset_at: now() });
+    db.failures = (db.failures || []).filter((x) => x !== p_member_id);
+    return code;
+  },
   login_member({ p_code, p_name, p_password }) {
     const f = db.families.find((x) => x.invite_code === p_code);
     if (!f) return { ok: false, error: 'invalid_code' };
@@ -109,7 +119,7 @@ const rpcs = {
     if (db.failures.filter((x) => x === m.id).length >= 5) return { ok: false, error: 'locked' };
     if (p.pw !== p_password) { db.failures.push(m.id); return { ok: false, error: 'wrong_login' }; }
     m.user_id = uid();
-    return { ok: true, family_id: f.id };
+    return { ok: true, family_id: f.id, must_change: Boolean(p.must_change) };
   },
   regenerate_invite_code() { const f = db.families.find((x) => x.id === myMember().family_id); f.invite_code = code(); return f.invite_code; },
   leave_family() { const m = myMember(); db.members = db.members.filter((x) => x.id !== m.id); return null; },

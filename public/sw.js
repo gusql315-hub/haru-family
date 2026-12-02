@@ -1,5 +1,5 @@
 // 앱 화면(HTML·CSS·JS·아이콘)만 캐시합니다. 가족 기록(Supabase 요청)은 캐시하지 않고 항상 서버에서 받습니다.
-const VERSION = 'haru-v7';
+const VERSION = 'haru-v8';
 const SHELL = [
   './',
   './index.html',
@@ -36,7 +36,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // supabase-js 모듈(CDN): 캐시 우선, 없으면 받아서 저장
+  // supabase-js 모듈·글꼴(CDN): 버전이 고정된 파일이라 캐시 우선, 없으면 받아서 저장
   if (req.url.startsWith(CDN)) {
     event.respondWith(
       caches.open(VERSION).then(async (cache) => {

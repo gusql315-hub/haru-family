@@ -84,6 +84,11 @@ export async function loadMonth(familyId, ym) {
   return { checks, workouts, messages };
 }
 
+// 구성원·항목별 연속 기록(그날까지 며칠째 이어 왔는지). 계산은 DB 함수가 우리 가족 기록으로만 합니다.
+export async function familyStreaks(day) {
+  return check(await sb.rpc('family_streaks', { p_day: day }));
+}
+
 export async function addCheck(row) {
   return check(await sb.from('checks').insert(row).select().single());
 }

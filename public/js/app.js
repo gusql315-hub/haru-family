@@ -1,7 +1,7 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import * as api from './api.js';
 import * as D from './dates.js';
-import { COLORS, colorName } from './colors.js';
+import { COLORS } from './colors.js';
 import { ICONS, ICON_KEYS, iconKeyOf, iconSvg, suggestIcon } from './icons.js';
 import {
   h, clear, toast, saving, saveStatusEl, closeAllSheets, friendlyError, openSheet, confirmSheet, field, busy,
@@ -62,6 +62,11 @@ const inviteLink = (code) => `${location.origin}${location.pathname}#/join?code=
 
 function swatch(color, extra = '') {
   return h('span', { class: `swatch ${extra}`, style: { '--c': color }, 'aria-hidden': 'true' });
+}
+// 구성원 첫 글자 동그라미(장식용, 이름은 옆에 글자로 함께 보여 줌)
+function avatar(m, size = '') {
+  const name = m?.display_name || '?';
+  return h('span', { class: `avatar ${size}`, style: { '--c': m?.color || '#8E8E93' }, 'aria-hidden': 'true' }, Array.from(name.trim())[0] || '?');
 }
 
 // ── 라우팅 ────────────────────────────────────────────
@@ -618,9 +623,10 @@ function todayView() {
   const rel = D.relativeLabel(day);
 
   const head = h('div', { class: 'page-head' },
-    h('p', { class: 'eyebrow' }, rel || D.parseISO(day).getFullYear() + '년'),
     h('div', { class: 'date-row' },
-      h('h1', { class: 'title' }, D.fmtLong(day)),
+      h('div', null,
+        h('h1', { class: 'title' }, D.fmtLong(day)),
+        h('p', { class: 'subtitle' }, rel || `${D.parseISO(day).getFullYear()}년`)),
       h('div', { class: 'date-nav' },
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': '전날', onclick: () => go('today', { d: D.addDays(day, -1) }) }, '‹'),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': '다음날', onclick: () => go('today', { d: D.addDays(day, 1) }) }, '›'),
@@ -670,13 +676,11 @@ function summaryCard(day) {
   if (!total) return null;
   const mine = state.habits.filter((x) => doneMembers(x, day).has(state.me.id)).length;
   const when = day === D.todayISO() ? '오늘' : '이날';
-  const text = mine === total
-    ? [`${when} 할 일을 모두 했어요 `, h('span', { 'aria-hidden': 'true' }, '👏')]
-    : [`${when} 나는 ${total}개 중 `, h('strong', null, `${mine}개`), ' 했어요'];
-  return h('div', { class: 'group summary', style: { '--c': state.me.color } },
+  const text = mine === total ? `${when} 할 일을 모두 마쳤어요` : `${when} 나는 ${total}개 중 ${mine}개 했어요`;
+  return h('div', { class: 'summary', style: { '--c': state.me.color } },
     h('p', { class: 'summary-text' }, text),
-    h('div', { class: 'progress', role: 'progressbar', 'aria-label': '내 진행률', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(mine) },
-      h('div', { class: 'progress-bar', style: { width: `${Math.round((mine / total) * 100)}%` } })),
+    h('div', { class: 'segments', role: 'progressbar', 'aria-label': '내 진행률', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(mine) },
+      state.habits.map((x) => h('span', { class: `segment ${doneMembers(x, day).has(state.me.id) ? 'on' : ''}` }))),
   );
 }
 
@@ -715,9 +719,9 @@ function messageItem(x, { editable = true } = {}) {
   const m = memberById(x.member_id);
   const mine = x.member_id === state.me.id;
   const content = [
-    h('span', { class: 'entry-bar', style: { '--c': m?.color || '#999' }, 'aria-hidden': 'true' }),
+    avatar(m),
     h('div', { class: 'entry-text' },
-      h('div', { class: 'entry-title' }, h('strong', null, m?.display_name || '(나간 구성원)'), h('span', { class: 'entry-meta' }, ` · ${timeOf(x.created_at)}`)),
+      h('div', { class: 'entry-title' }, h('strong', null, m?.display_name || '(나간 구성원)'), h('span', { class: 'entry-time' }, timeOf(x.created_at))),
       h('p', { class: 'msg-body' }, x.body),
     ),
   ];
@@ -784,7 +788,6 @@ function whoChips(doneIds, habit = null, day = null) {
       const done = doneIds.has(m.id);
       const s = habit && done && m.id !== state.me.id ? streakOf(m.id, habit.id, day) : null;
       return h('span', { class: `who-chip ${done ? 'done' : ''}`, style: { '--c': m.color } },
-        swatch(m.color, done ? 'filled' : 'outline'),
         m.display_name,
         s && s.streak >= 2 ? h('span', { class: 'who-streak', title: `${s.streak}일 연속` }, h('span', { 'aria-hidden': 'true' }, '🔥'), s.streak) : null,
         h('span', { class: 'sr-only' }, done ? (s && s.streak >= 2 ? ` 완료, ${s.streak}일 연속` : ' 완료') : ' 아직'));
@@ -810,7 +813,7 @@ function checkRow(habit, day, isFuture) {
   btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
   return h('div', { class: 'row habit-row' },
     h('div', { class: 'habit-main' },
-      h('div', { class: 'habit-name' }, habitIcon(habit), habit.name, streakBadge(habit, day)),
+      h('div', { class: 'habit-name' }, h('span', { class: 'icon-tile' }, habitIcon(habit)), h('span', null, habit.name), streakBadge(habit, day)),
       whoChips(doneIds, habit, day),
     ),
     btn,
@@ -853,12 +856,11 @@ function exerciseRow(habit, day, isFuture) {
   return h('div', { class: 'row habit-row column' },
     h('div', { class: 'habit-top' },
       h('div', { class: 'habit-main' },
-        h('div', { class: 'habit-name' }, habitIcon(habit), habit.name, streakBadge(habit, day)),
+        h('div', { class: 'habit-name' }, h('span', { class: 'icon-tile' }, habitIcon(habit)), h('span', null, habit.name), streakBadge(habit, day)),
         whoChips(doneIds, habit, day),
       ),
       h('button', {
-        class: 'btn small primary', type: 'button', disabled: isFuture || !state.online,
-        style: { '--c': state.me.color },
+        class: 'btn small secondary', type: 'button', disabled: isFuture || !state.online,
         onclick: () => workoutSheet(null, day),
       }, '기록하기'),
     ),
@@ -869,7 +871,7 @@ function exerciseRow(habit, day, isFuture) {
 }
 
 function workoutMeta(w) {
-  return [w.duration_min ? `${w.duration_min}분` : null, w.reps ? `${w.reps}회` : null].filter(Boolean).join(' · ');
+  return [w.duration_min ? `${w.duration_min}분` : null, w.reps ? `${w.reps}회` : null].filter(Boolean).join(', ');
 }
 
 function workoutItem(w, { editable = true } = {}) {
@@ -877,9 +879,9 @@ function workoutItem(w, { editable = true } = {}) {
   const mine = w.member_id === state.me.id;
   const meta = workoutMeta(w);
   const content = [
-    h('span', { class: 'entry-bar', style: { '--c': m?.color || '#999' }, 'aria-hidden': 'true' }),
+    avatar(m),
     h('div', { class: 'entry-text' },
-      h('div', { class: 'entry-title' }, h('strong', null, m?.display_name || '(나간 구성원)'), ` · ${w.activity}`, meta ? h('span', { class: 'entry-meta' }, ` ${meta}`) : null),
+      h('div', { class: 'entry-title' }, h('strong', null, m?.display_name || '(나간 구성원)'), h('span', null, ` ${w.activity}`), meta ? h('span', { class: 'entry-meta' }, ` ${meta}`) : null),
       w.note ? h('p', { class: 'entry-note' }, w.note) : null,
     ),
   ];
@@ -1116,7 +1118,8 @@ function realtimeStatus() {
     error: '실시간 연결이 안 돼요. 화면을 다시 열면 최신 기록을 불러와요.',
     off: '실시간 연결이 꺼져 있어요. 화면을 다시 열면 최신 기록을 불러와요.',
   }[state.realtime];
-  return h('p', { id: 'realtime-status', class: `rt rt-${state.realtime}` }, h('span', { class: 'rt-dot', 'aria-hidden': 'true' }), text);
+  // 잘 연결돼 있을 때는 조용히, 문제가 있을 때만 알려 줍니다.
+  return h('p', { id: 'realtime-status', class: `rt rt-${state.realtime}`, hidden: state.realtime === 'on' }, h('span', { class: 'rt-dot', 'aria-hidden': 'true' }), text);
 }
 
 function familyView() {
@@ -1132,20 +1135,18 @@ function familyView() {
 
   return h('div', null,
     h('div', { class: 'page-head' },
-      h('p', { class: 'eyebrow' }, '가족 공간'),
       h('h1', { class: 'title' }, state.family.name),
       realtimeStatus(),
     ),
 
     h('section', { class: 'section' },
-      h('h2', { class: 'section-title' }, `구성원 ${state.members.length}명`),
+      h('h2', { class: 'section-title' }, '구성원'),
       h('div', { class: 'group' },
         state.members.map((m) => {
           const isMe = m.id === state.me.id;
           const content = [
-            swatch(m.color, 'filled big'),
+            avatar(m, 'lg'),
             h('span', { class: 'row-label' }, m.display_name, isMe ? h('span', { class: 'tag' }, '나') : null, m.role === 'owner' ? h('span', { class: 'tag' }, '관리자') : null),
-            h('span', { class: 'row-value' }, colorName(m.color)),
           ];
           if (isMe) return h('button', { class: 'row link', type: 'button', disabled: !state.online, onclick: profileSheet }, content, h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
           if (owner) return h('button', { class: 'row link', type: 'button', disabled: !state.online, onclick: () => memberSheet(m) }, content, h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
@@ -1158,7 +1159,7 @@ function familyView() {
       h('h2', { class: 'section-title' }, '가족 초대'),
       h('div', { class: 'group' },
         h('div', { class: 'invite' },
-          h('p', { class: 'hint' }, '이 링크를 가족에게 보내 주세요. 링크를 열고 이름과 비밀번호를 정하면 이 공간에 참여해요.'),
+          h('p', { class: 'hint' }, '링크를 받은 가족이 이름과 비밀번호를 정하면 이 공간에 참여해요.'),
           h('p', { class: 'invite-code', 'aria-label': `초대 코드 ${code.split('').join(' ')}` }, `${code.slice(0, 4)} ${code.slice(4)}`),
           h('div', { class: 'btn-row' },
             h('button', { class: 'btn secondary', type: 'button', onclick: () => copyText(inviteLink(code), '초대 링크를 복사했어요.') }, '링크 복사'),
@@ -1183,10 +1184,10 @@ function familyView() {
     h('section', { class: 'section' },
       h('h2', { class: 'section-title' }, '항목'),
       h('div', { class: 'group' },
-        state.habits.map((x) => row(h('span', { class: 'with-mark' }, habitIcon(x), x.name), x.kind === 'check' ? null : '기본', () => habitSheet(x), { needsOnline: true })),
+        state.habits.map((x) => row(h('span', { class: 'with-mark' }, h('span', { class: 'icon-tile' }, habitIcon(x)), x.name), x.kind === 'check' ? null : '기본', () => habitSheet(x), { needsOnline: true })),
         row('항목 추가', null, () => habitSheet(null), { needsOnline: true }),
       ),
-      h('p', { class: 'hint pad' }, '물 마시기, 독서, 감사 일기처럼 가족이 함께 체크할 항목을 더할 수 있어요. 항목을 누르면 이름과 아이콘을 바꿀 수 있어요.'),
+      h('p', { class: 'hint pad' }, '항목을 누르면 이름과 아이콘을 바꿀 수 있어요.'),
     ),
 
     !isStandalone() ? h('section', { class: 'section' },
@@ -1207,8 +1208,8 @@ function familyView() {
         row('가족 공간 나가기', null, leaveFlow, { danger: true, needsOnline: true }),
       ),
       h('p', { class: 'hint pad' }, state.hasPassword
-        ? '이 기기는 나를 기억해서 매번 로그인할 필요가 없어요. 휴대폰을 바꾸면 시작 화면의 "이미 가족이에요? 로그인"에서 초대 코드, 이름, 비밀번호로 들어오세요.'
-        : '비밀번호가 없으면 휴대폰을 바꾸거나 브라우저 데이터를 지웠을 때 내 기록으로 돌아올 수 없어요. 비밀번호를 정해 두세요.'),
+        ? '휴대폰을 바꾸면 초대 코드, 이름, 비밀번호로 다시 들어올 수 있어요.'
+        : '비밀번호를 정해 두면 휴대폰을 바꿔도 내 기록으로 돌아올 수 있어요.'),
     ),
   );
 }

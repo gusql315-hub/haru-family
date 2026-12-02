@@ -121,6 +121,26 @@ const rpcs = {
     m.user_id = uid();
     return { ok: true, family_id: f.id, must_change: Boolean(p.must_change) };
   },
+  family_streaks({ p_day }) {
+    const me = myMember();
+    if (!me) return [];
+    const ex = db.habits.find((x) => x.family_id === me.family_id && x.kind === 'exercise');
+    const days = new Map();
+    const add = (m, hId, d) => { if (d > p_day) return; const k = `${m}|${hId}`; if (!days.has(k)) days.set(k, new Set()); days.get(k).add(d); };
+    db.checks.filter((c) => c.family_id === me.family_id).forEach((c) => add(c.member_id, c.habit_id, c.day));
+    if (ex) db.workouts.filter((w) => w.family_id === me.family_id).forEach((w) => add(w.member_id, ex.id, w.day));
+    const shift = (d, n) => { const t = new Date(`${d}T12:00:00Z`); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+    const out = [];
+    for (const [k, set] of days) {
+      const [member_id, habit_id] = k.split('|');
+      const doneOnDay = set.has(p_day);
+      let d = doneOnDay ? p_day : shift(p_day, -1);
+      let n = 0;
+      while (set.has(d)) { n++; d = shift(d, -1); }
+      if (n) out.push({ member_id, habit_id, streak: n, done_on_day: doneOnDay });
+    }
+    return out;
+  },
   regenerate_invite_code() { const f = db.families.find((x) => x.id === myMember().family_id); f.invite_code = code(); return f.invite_code; },
   leave_family() { const m = myMember(); db.members = db.members.filter((x) => x.id !== m.id); return null; },
   remove_member({ p_member_id }) { db.members = db.members.filter((x) => x.id !== p_member_id); return null; },

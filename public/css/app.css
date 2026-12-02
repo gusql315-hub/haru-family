@@ -18,7 +18,7 @@
   --radius: 16px;
   --tabbar-h: 64px;
   --safe-b: env(safe-area-inset-bottom, 0px);
-  --font: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   --serif: "AppleMyungjo", "Noto Serif KR", "Nanum Myeongjo", serif;
 }
 @media (prefers-color-scheme: dark) {
@@ -50,6 +50,7 @@ body {
   font-family: var(--font);
   font-size: 17px;
   line-height: 1.5;
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
   word-break: keep-all;
   overflow-wrap: anywhere;
@@ -255,22 +256,25 @@ input[type="file"] { font-size: 15px; }
 .habit-row.column { flex-direction: column; align-items: stretch; gap: 10px; }
 .habit-top { display: flex; align-items: center; gap: 12px; }
 .habit-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
-.habit-name { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
+.habit-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; font-size: 18px; font-weight: 600; }
 .who { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .who-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text-3); }
 .who-chip.done { color: var(--text); font-weight: 600; }
 
 .check-btn {
   width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%;
-  border: 2px solid var(--line-strong); background: transparent;
+  border: 2px solid color-mix(in srgb, var(--c) 55%, transparent);
+  background: color-mix(in srgb, var(--c) 7%, transparent);
   display: grid; place-items: center; padding: 0;
   transition: background .15s, border-color .15s, transform .1s;
 }
-.check-btn svg { width: 26px; height: 26px; fill: none; stroke: var(--text-3); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0.35; }
+.check-btn svg { width: 26px; height: 26px; fill: none; stroke: var(--c); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0.55; }
 .check-btn.on { background: var(--c); border-color: var(--c); }
 .check-btn.on svg { stroke: #fff; opacity: 1; }
 .check-btn:active:not(:disabled) { transform: scale(0.92); }
-.check-btn:disabled:not(.pending) { opacity: 0.4; }
+.check-btn:disabled:not(.pending) { opacity: 0.35; filter: grayscale(1); }
+.check-btn.just-on { animation: pop .28s ease-out; }
+@keyframes pop { 40% { transform: scale(1.12); } }
 .check-btn.pending { opacity: 0.6; animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 
@@ -289,6 +293,21 @@ input[type="file"] { font-size: 15px; }
 
 .empty { text-align: center; color: var(--text-2); padding: 32px 16px; display: grid; gap: 12px; justify-items: center; }
 .empty p { margin: 0; }
+
+/* ── 오늘: 요약·축하·연속 기록 ───────────── */
+.summary { margin-top: 8px; padding: 16px 18px; display: grid; gap: 10px; }
+.summary-text { margin: 0; font-size: 17px; font-weight: 600; }
+.summary-text strong { color: var(--c); }
+.progress { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.progress-bar { height: 100%; border-radius: inherit; background: var(--c); transition: width .3s ease-out; }
+.cheer { display: flex; align-items: center; gap: 10px; margin: 12px 0 0; padding: 14px 16px; border-radius: var(--radius);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-weight: 600; }
+.cheer-emoji { font-size: 22px; line-height: 1; }
+.streak { display: inline-flex; align-items: center; gap: 3px; font-size: 13px; font-weight: 700; color: #C2410C;
+  background: color-mix(in srgb, #F97316 14%, transparent); border-radius: 999px; padding: 2px 9px 2px 7px; white-space: nowrap; }
+.streak.waiting { color: var(--text-2); background: var(--surface-2); }
+.who-streak { font-size: 12px; font-weight: 700; margin-left: 2px; }
+@media (prefers-color-scheme: dark) { .streak { color: #FDBA74; } }
 
 /* ── 달력 ─────────────────────────────────────── */
 .filters { display: grid; gap: 8px; margin: 8px 0 16px; }
@@ -351,8 +370,8 @@ button.cal-cell:active { background: var(--surface-2); }
 /* ── 가족 ─────────────────────────────────────── */
 .invite { padding: 16px; display: grid; gap: 14px; position: relative; }
 .note.warn { background: var(--warn-bg); color: var(--warn-text); }
-.invite-code { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: 0.12em; font-variant-numeric: tabular-nums; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
-.temp-code { text-align: center; font-size: 36px; letter-spacing: 0.2em; padding: 14px 8px; background: var(--bg); border-radius: 12px; }
+.invite-code { margin: 0; font-size: 30px; font-weight: 700; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }
+.temp-code { text-align: center; font-size: 36px; letter-spacing: 0.14em; padding: 14px 8px; background: var(--bg); border-radius: 12px; }
 .member-block + .member-block { border-top: 1px solid var(--line); padding-top: 18px; }
 .block-title { margin: 0; font-size: 16px; }
 .member-block .sheet-text { margin: 0; }
